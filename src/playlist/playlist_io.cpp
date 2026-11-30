@@ -49,6 +49,7 @@ std::string saveJson(const PlaylistModel& model)
             je["path"] = fsutil::pathToUtf8(e.path);
             if (!e.title.empty()) je["title"] = e.title;
             if (e.durationMs != 0) je["durationMs"] = e.durationMs;
+            if (e.subtrack != 0) je["subtrack"] = e.subtrack;
             entries.push_back(std::move(je));
         }
         jl["entries"] = std::move(entries);
@@ -107,6 +108,10 @@ Result<PlaylistModel> loadJson(std::string_view text, const PlaylistLoadOptions&
                 if (e.path.empty()) continue;
                 if (auto t = je.find("title"); t != je.end() && t->is_string()) e.title = fsutil::sanitizeTitle(t->get<std::string>());
                 if (auto d = je.find("durationMs"); d != je.end() && d->is_number_unsigned()) e.durationMs = fsutil::clampDurationMs(d->get<std::uint64_t>());
+                if (auto s = je.find("subtrack"); s != je.end() && s->is_number_unsigned()) {
+                    const std::uint64_t sub = s->get<std::uint64_t>();
+                    if (sub < 256u) e.subtrack = static_cast<std::uint16_t>(sub);
+                }
                 if (rawCursor == static_cast<std::int64_t>(k)) newCursor = static_cast<std::int64_t>(entries.size());
                 entries.push_back(std::move(e));
             }

@@ -39,6 +39,10 @@ struct DecoderConfig {
     // Katalogi przeszukiwane (po kolei) za zewnetrznymi ROM-ami, o ktore prosi libvgm - dzis tylko
     // yrw801.rom (probki OPL4 / YMF278B). Program ROM-u nie dolacza (prawa Yamaha). Pusta lista = bez ROM-u.
     std::vector<std::filesystem::path> romDirs;
+    // Indeks podsciezki (0-based) dla plikow wielosciezkowych GME (NSF, NSFE, GBS, HES, AY, KSS, SAP).
+    std::uint16_t subtrack = 0;
+    // Domyslny czas odtwarzania (w sekundach, przed wyciszeniem) dla formatow GME bez zapisanej dlugosci.
+    std::uint32_t defaultTrackSeconds = 150;
 };
 
 // Metadane dostepne po open(), bez start(). Wartosci w klatkach dla DecoderConfig::sampleRate.

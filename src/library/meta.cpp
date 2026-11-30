@@ -87,6 +87,21 @@ Result<TrackMeta> readTrackMeta(const fs::path& path, const CancelToken& cancel,
         m.gameEn = t.gd3.gameEn;     m.gameJp = t.gd3.gameJp;
         m.systemEn = t.gd3.systemEn; m.systemJp = t.gd3.systemJp;
         m.authorEn = t.gd3.authorEn; m.authorJp = t.gd3.authorJp;
+        m.subtrackCount = t.subtrackCount;
+        if (t.isGme() && t.gme && t.gme->trackCount > 1) {
+            m.defaultSubtrack = t.gme->defaultSubtrack < t.gme->trackCount ? t.gme->defaultSubtrack : 0;
+            m.subtracks.reserve(t.gme->trackCount);
+            for (std::uint16_t i = 0; i < t.gme->trackCount; ++i) {
+                const format::GmeSubtrackInfo& st = t.gme->subtracks[i];
+                SubtrackMeta sm;
+                if (!st.title.empty()) sm.title = fsutil::sanitizeTitle(st.title);
+                else if (!t.gd3.gameEn.empty())
+                    sm.title = fsutil::sanitizeTitle(t.gd3.gameEn + " #" + std::to_string(static_cast<unsigned>(i) + 1u));
+                const std::uint64_t rawMs = st.hasLength ? st.durationMs : format::kDefaultGmeDurationMs;
+                sm.durationMs = fsutil::clampDurationMs(rawMs);
+                m.subtracks.push_back(std::move(sm));
+            }
+        }
         return m;
     } catch (const std::bad_alloc&) {
         return makeError(ErrorCode::OutOfMemory, "out of memory reading track metadata");
@@ -147,6 +162,19 @@ std::string MetaCache::toJson() const
         putStr(o, "gameEn", m.gameEn);     putStr(o, "gameJp", m.gameJp);
         putStr(o, "systemEn", m.systemEn); putStr(o, "systemJp", m.systemJp);
         putStr(o, "authorEn", m.authorEn); putStr(o, "authorJp", m.authorJp);
+        if (m.subtrackCount > 1) {
+            o["subtrackCount"] = m.subtrackCount;
+            if (m.defaultSubtrack > 0 && m.defaultSubtrack < m.subtrackCount)
+                o["defaultSubtrack"] = m.defaultSubtrack;
+            json subs = json::array();
+            for (const SubtrackMeta& sm : m.subtracks) {
+                json so = json::object();
+                if (!sm.title.empty()) so["t"] = sm.title;
+                if (sm.durationMs != 0) so["d"] = sm.durationMs;
+                subs.push_back(std::move(so));
+            }
+            o["subtracks"] = std::move(subs);
+        }
         arr.push_back(std::move(o));
     }
     root["items"] = std::move(arr);
@@ -192,6 +220,30 @@ Result<MetaCache> MetaCache::fromJson(std::string_view text, bool allowNetworkPa
             m.gameEn = getStr(o, "gameEn");     m.gameJp = getStr(o, "gameJp");
             m.systemEn = getStr(o, "systemEn"); m.systemJp = getStr(o, "systemJp");
             m.authorEn = getStr(o, "authorEn"); m.authorJp = getStr(o, "authorJp");
+            if (auto sc = o.find("subtrackCount"); sc != o.end() && sc->is_number_unsigned()) {
+                const std::uint64_t n = sc->get<std::uint64_t>();
+                if (n >= 2 && n <= format::kMaxGmeSubtracks) {
+                    m.subtrackCount = static_cast<std::uint16_t>(n);
+                    if (auto ds = o.find("defaultSubtrack"); ds != o.end() && ds->is_number_unsigned()) {
+                        const std::uint64_t dv = ds->get<std::uint64_t>();
+                        if (dv < m.subtrackCount) m.defaultSubtrack = static_cast<std::uint16_t>(dv);
+                    }
+                    if (auto sa = o.find("subtracks"); sa != o.end() && sa->is_array()) {
+                        m.subtracks.reserve((std::min<std::size_t>)(sa->size(), m.subtrackCount));
+                        for (const json& so : *sa) {
+                            if (m.subtracks.size() >= m.subtrackCount) break;
+                            SubtrackMeta sm;
+                            if (so.is_object()) {
+                                sm.title = getStr(so, "t");
+                                if (auto d = so.find("d"); d != so.end() && d->is_number_unsigned())
+                                    sm.durationMs = fsutil::clampDurationMs(d->get<std::uint64_t>());
+                            }
+                            m.subtracks.push_back(std::move(sm));
+                        }
+                    }
+                    m.subtracks.resize(m.subtrackCount);
+                }
+            }
             std::wstring key = keyOf(m.path);
             c.items_[std::move(key)] = std::move(m);   // przy duplikatach wygrywa ostatni wpis
         }

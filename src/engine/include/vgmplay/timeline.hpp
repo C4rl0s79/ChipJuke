@@ -7,9 +7,11 @@
 // trwa fadeFrames; po jego zakonczeniu utwor konczy sie (bez dodatkowej ciszy).
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 
 #include "vgmplay/core.hpp"
+#include "vgmplay/format.hpp"
 
 namespace vgmplay::engine {
 
@@ -86,6 +88,59 @@ struct PlaybackTimeline {
         }
         t.seekLimit = total ? total : 1;
     }
+    return t;
+}
+
+[[nodiscard]] constexpr std::uint64_t msToFrames(std::uint64_t ms, std::uint32_t sampleRate) noexcept
+{
+    return (ms / 1000ull) * sampleRate + (ms % 1000ull) * sampleRate / 1000ull;
+}
+
+// Os czasu dla formatow CPU z libgme (wspolna dla GmeDecoder i Engine, co gwarantuje
+// identyczny koniec utworu i brak rozjazdow w ChannelScopeBank).
+[[nodiscard]] inline PlaybackTimeline computeGmeTimeline(const format::GmeSubtrackInfo& st,
+                                                         std::uint32_t loopCount,
+                                                         std::uint32_t sampleRate,
+                                                         std::uint32_t fadeMs,
+                                                         std::uint32_t defaultTrackSeconds) noexcept
+{
+    PlaybackTimeline t;
+    const std::uint32_t effectiveFadeMs = fadeMs > 0 ? fadeMs : st.fadeMs;
+    const std::uint64_t fade = msToFrames(effectiveFadeMs, sampleRate);
+
+    if (st.loopMs > 0) {
+        t.introFrames = msToFrames(st.introMs, sampleRate);
+        t.loopFrames = std::max<std::uint64_t>(1, msToFrames(st.loopMs, sampleRate));
+        t.onePassFrames = t.introFrames + t.loopFrames;
+        if (loopCount == 0) {
+            t.infinite = true;
+            t.seekLimit = ~std::uint64_t{0};
+            return t;
+        }
+        t.fadeFrames = fade;
+        t.fadeStartFrame = t.introFrames + static_cast<std::uint64_t>(loopCount) * t.loopFrames;
+        t.totalFrames = t.fadeStartFrame + fade;
+        t.seekLimit = t.fadeStartFrame ? t.fadeStartFrame : 1;
+        return t;
+    }
+
+    const std::uint64_t defMs = defaultTrackSeconds > 0
+                                    ? static_cast<std::uint64_t>(defaultTrackSeconds) * 1000ull
+                                    : format::kDefaultGmeDurationMs;
+    const std::uint64_t playMs = st.hasLength && st.durationMs > 0 ? st.durationMs : defMs;
+    const std::uint64_t playFrames = std::max<std::uint64_t>(1, msToFrames(playMs, sampleRate));
+    t.introFrames = playFrames;
+    t.loopFrames = 0;
+    t.onePassFrames = playFrames;
+    if (loopCount == 0) {
+        t.infinite = true;
+        t.seekLimit = ~std::uint64_t{0};
+        return t;
+    }
+    t.fadeFrames = fade;
+    t.fadeStartFrame = playFrames;
+    t.totalFrames = playFrames + fade;
+    t.seekLimit = playFrames;
     return t;
 }
 

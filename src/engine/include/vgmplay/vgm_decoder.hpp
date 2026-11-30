@@ -12,9 +12,12 @@
 #include <memory>
 
 #include "vgmplay/decoder.hpp"
+#include "vgmplay/format.hpp"
 
 namespace vgmplay::engine {
 
 [[nodiscard]] std::unique_ptr<IDecoder> makeVgmDecoder();
+[[nodiscard]] std::unique_ptr<IDecoder> makeGmeDecoder();
+[[nodiscard]] std::unique_ptr<IDecoder> makeDecoder(format::TrackFormat fmt);
 
 } // namespace vgmplay::engine

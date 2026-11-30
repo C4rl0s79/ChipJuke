@@ -23,15 +23,9 @@ std::string u8(const fs::path& p)
     return std::string(s.begin(), s.end());
 }
 
-bool isVgmFile(const fs::path& p)
+bool isSupportedMusicFile(const fs::path& p)
 {
-    std::wstring e = p.extension().wstring();
-    for (wchar_t& c : e) c = static_cast<wchar_t>(std::towlower(c));
-    if (e == L".vgm" || e == L".vgz") return true;
-    // [E4] ".vgm.gz" (przegladarka plikow je pokazuje; loader rozpoznaje gzip po zawartosci)
-    std::wstring n = p.filename().wstring();
-    for (wchar_t& c : n) c = static_cast<wchar_t>(std::towlower(c));
-    return n.size() > 7 && n.compare(n.size() - 7, 7, L".vgm.gz") == 0;
+    return format::isSupportedExtension(p);
 }
 
 template <class... A>
@@ -126,6 +120,7 @@ settings::Settings AppController::settingsForSave() const
     if (!restoreActive_) {
         if (track_) {
             s.session.trackPath = u8(track_->path);
+            s.session.trackSubtrack = track_->subtrack;
             const auto st = view_.transport.state;
             s.session.positionMs = st == engine::TransportState::Ended || view_.sampleRate == 0
                                        ? 0
@@ -308,20 +303,51 @@ void AppController::handlePlaylistsLoaded(Result<playlist::PlaylistModel>& r)
 void AppController::addAndPlay(const fs::path& path)
 {
     const std::size_t list = model_.activeIndex();
+    const ui::TrackDisplay* known = metaStore_.find(path);
+    const std::uint16_t wantSub = (known && known->subtrackCount > 1 && known->defaultSubtrack < known->subtrackCount)
+                                      ? known->defaultSubtrack
+                                      : 0u;
     const auto& entries = model_.playlist(list).entries;
     std::size_t idx = entries.size();
-    for (std::size_t i = 0; i < entries.size(); ++i)
-        if (ui::pathKey(entries[i].path) == ui::pathKey(path)) { idx = i; break; }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (ui::pathKey(entries[i].path) == ui::pathKey(path) && entries[i].subtrack == wantSub) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx == entries.size() && wantSub != 0) {
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            if (ui::pathKey(entries[i].path) == ui::pathKey(path)) {
+                idx = i;
+                break;
+            }
+        }
+    }
+    bool awaitingDefault = false;
     if (idx == entries.size()) {
         playlist::Entry e;
         e.path = path;
+        e.expandable = true;
         std::size_t first = 0;
-        if (addEntries(list, {e}, false, &first) == 0) { loadFileEx(path, true); return; }
-        idx = first;
+        if (addEntries(list, {e}, false, &first) == 0) {
+            loadFileEx(path, true, loader::kDefaultSubtrack);
+            return;
+        }
+        if (known && known->subtrackCount > 1 && first + wantSub < model_.playlist(list).entries.size()) {
+            idx = first + wantSub;
+        } else {
+            idx = first;
+            awaitingDefault = (known == nullptr);
+        }
     }
     (void)model_.setCursor(list, static_cast<std::int64_t>(idx));
     markPlaylistsDirty();
-    loadFileEx(path, true);
+    if (awaitingDefault) {
+        pendingDefaultSubtrackPath_ = path;
+        loadFileEx(path, true, loader::kDefaultSubtrack);
+    } else {
+        loadFileEx(path, true, model_.playlist(list).entries[idx].subtrack);
+    }
 }
 
 void AppController::restoreSession()
@@ -335,7 +361,9 @@ void AppController::restoreSession()
     }
     const playlist::Playlist& l = model_.playlist(model_.activeIndex());
     if (l.cursor < 0 || static_cast<std::size_t>(l.cursor) >= l.entries.size()) return;
-    const fs::path path = l.entries[static_cast<std::size_t>(l.cursor)].path;
+    const playlist::Entry& curEntry = l.entries[static_cast<std::size_t>(l.cursor)];
+    const fs::path path = curEntry.path;
+    const std::uint16_t subtrack = curEntry.subtrack;
     {   // [E3-sec] sciezka UNC (takze z trackPath sesji) nie jest wznawiana automatycznie bez --allow-network-paths:
         // otwarcie moze wyslac dane logowania Windows do serwera wskazanego w pliku.
         const auto isUnc = [](const std::wstring& w) {
@@ -347,13 +375,15 @@ void AppController::restoreSession()
     }
     Restore r;
     r.path = path;
+    r.subtrack = subtrack;
     const bool same = !settings_.session.trackPath.empty() &&
                       ui::pathKey(fs::path(std::u8string(settings_.session.trackPath.begin(),
-                                                          settings_.session.trackPath.end()))) == ui::pathKey(path);
+                                                          settings_.session.trackPath.end()))) == ui::pathKey(path) &&
+                      settings_.session.trackSubtrack == subtrack;
     r.positionMs = same ? settings_.session.positionMs : 0;
     restore_ = r;
     restoreActive_ = true;
-    loadFileEx(path, false);   // bez automatycznego odtwarzania: pauza na zapisanej pozycji
+    loadFileEx(path, false, subtrack);   // bez automatycznego odtwarzania: pauza na zapisanej pozycji
 }
 
 void AppController::loadCursor(bool autoplay)
@@ -361,9 +391,10 @@ void AppController::loadCursor(bool autoplay)
     if (model_.playlistCount() == 0) return;
     const playlist::Playlist& l = model_.playlist(model_.activeIndex());
     if (l.cursor < 0 || static_cast<std::size_t>(l.cursor) >= l.entries.size()) return;
+    const playlist::Entry& e = l.entries[static_cast<std::size_t>(l.cursor)];
     restore_.reset();
     restoreActive_ = false;
-    loadFileEx(l.entries[static_cast<std::size_t>(l.cursor)].path, autoplay);
+    loadFileEx(e.path, autoplay, e.subtrack);
 }
 
 void AppController::onTrackEnded()
@@ -371,8 +402,9 @@ void AppController::onTrackEnded()
     if (!playlistsReady_ || model_.playlistCount() == 0) return;
     const playlist::Playlist& l = model_.playlist(model_.activeIndex());
     // Auto-advance tylko gdy gra biezacy wpis kursora (nie plik spoza playlisty / usuniety wpis).
-    if (l.cursor < 0 || static_cast<std::size_t>(l.cursor) >= l.entries.size() || !track_ ||
-        ui::pathKey(l.entries[static_cast<std::size_t>(l.cursor)].path) != ui::pathKey(track_->path))
+    if (l.cursor < 0 || static_cast<std::size_t>(l.cursor) >= l.entries.size() || !track_) return;
+    const playlist::Entry& curEntry = l.entries[static_cast<std::size_t>(l.cursor)];
+    if (ui::pathKey(curEntry.path) != ui::pathKey(track_->path) || curEntry.subtrack != track_->subtrack)
         return;
     auto r = model_.next(repeat_);   // One: ten sam indeks; Off za koncem: NotFound (zostaje Ended)
     if (!r.ok()) return;
@@ -384,20 +416,27 @@ std::size_t AppController::addEntries(std::size_t list, std::vector<playlist::En
                                       std::size_t* firstIndex)
 {
     if (entries.empty() || list >= model_.playlistCount()) return 0;
-    const std::size_t first = model_.playlist(list).entries.size();
-    auto r = model_.insert(list, first, entries);
+    const std::size_t addedFiles = entries.size();
+    const std::size_t beforeSize = model_.playlist(list).entries.size();
+    auto r = model_.insert(list, beforeSize, entries);
     if (!r.ok()) {
         postNotice(ui::trError(r.error().code), {r.error().message}, true);
         return 0;
     }
-    if (firstIndex) *firstIndex = first;
+    if (firstIndex) *firstIndex = beforeSize;
+    // Rozwin od razu pliki wielosciezkowe, ktorych metadane sa juz w metaStore_.
+    for (const auto& e : entries) {
+        if (!e.expandable) continue;
+        if (const ui::TrackDisplay* d = metaStore_.find(e.path); d && d->subtrackCount > 1)
+            (void)expandMetaEntries(e.path, *d);
+    }
     markPlaylistsDirty();
     queueMetaFor(entries);
     if (playIfIdle && list == model_.activeIndex() && nothingLoaded()) {
-        (void)model_.setCursor(list, static_cast<std::int64_t>(first));
+        (void)model_.setCursor(list, static_cast<std::int64_t>(beforeSize));
         loadCursor(options_.autoplay);
     }
-    return entries.size();
+    return addedFiles;
 }
 
 void AppController::queueMetaFor(const std::vector<playlist::Entry>& entries)
@@ -446,9 +485,10 @@ void AppController::addClassifiedNow(const std::vector<ClassifiedPath>& paths, c
         if (cp.isDirectory) {
             addFolderNow(p, target);
             folders = true;
-        } else if (isVgmFile(p)) {
+        } else if (isSupportedMusicFile(p)) {
             playlist::Entry e;
             e.path = p;
+            e.expandable = true;
             entries.push_back(std::move(e));
         } else {
             ++skipped;
@@ -496,6 +536,7 @@ void AppController::processScans()
         for (const auto& f : res->files) {
             playlist::Entry e;
             e.path = f.path;
+            e.expandable = true;
             entries.push_back(std::move(e));
         }
         const std::size_t list = findList(listName).value_or(model_.activeIndex());
@@ -542,6 +583,7 @@ void AppController::handleIo()
     if (!io_) return;
     IoResults r = io_->take();
     if (r.playlists) handlePlaylistsLoaded(*r.playlists);
+    bool expandedAny = false;
     for (MetaResult& m : r.meta) {
         ui::TrackDisplay d;
         if (const ui::TrackDisplay* old = metaStore_.find(m.path)) d = *old;
@@ -555,18 +597,34 @@ void AppController::handleIo()
                 d.trackJp = m.meta->trackJp;
             }
             d.durationMs = m.meta->durationMs;
+            d.subtrackCount = m.meta->subtrackCount;
+            d.defaultSubtrack = m.meta->defaultSubtrack;
+            d.subtracks.clear();
+            if (m.meta->subtrackCount > 1) {
+                d.subtracks.reserve(m.meta->subtracks.size());
+                for (const auto& sm : m.meta->subtracks)
+                    d.subtracks.push_back(ui::SubtrackDisplay{sm.title, sm.durationMs});
+            }
             d.failed = false;
         } else {
             d.failed = true;   // nie ponawiamy; lista pokaze nazwe pliku
         }
+        if (d.subtrackCount > 1 && expandMetaEntries(m.path, d)) expandedAny = true;
         metaStore_.put(m.path, std::move(d));
     }
     if (!r.meta.empty()) {   // [E3-sec] jedno przejscie po playlistach dla calego batcha (nie O(wyniki x wpisy))
         std::vector<playlist::EntryMetaUpdate> ups;
         ups.reserve(r.meta.size());
-        for (const MetaResult& m : r.meta)
-            if (auto u = entryMetaUpdate(m.path)) ups.push_back(std::move(*u));
-        if (model_.updateEntryMeta(ups) > 0) markPlaylistsDirty();   // [E3] tytul i dlugosc ze skanu do wpisow
+        for (const MetaResult& m : r.meta) {
+            const ui::TrackDisplay* td = metaStore_.find(m.path);
+            if (td && td->subtrackCount > 1) {
+                for (std::uint16_t s = 0; s < td->subtracks.size(); ++s)
+                    if (auto u = entryMetaUpdate(m.path, s)) ups.push_back(std::move(*u));
+            } else {
+                if (auto u = entryMetaUpdate(m.path, 0)) ups.push_back(std::move(*u));
+            }
+        }
+        if (model_.updateEntryMeta(ups) > 0 || expandedAny) markPlaylistsDirty();   // [E3] tytul i dlugosc ze skanu do wpisow
     }
     for (ImportDone& d : r.imports) importM3uDone(d);
     for (std::size_t i = 0; i < r.classified.size(); ++i)
@@ -660,19 +718,67 @@ void AppController::setRepeat(playlist::RepeatMode mode)
     }
 }
 
-std::optional<playlist::EntryMetaUpdate> AppController::entryMetaUpdate(const std::filesystem::path& path) const
+std::optional<playlist::EntryMetaUpdate> AppController::entryMetaUpdate(const std::filesystem::path& path,
+                                                                        std::uint16_t subtrack) const
 {
     const ui::TrackDisplay* d = metaStore_.find(path);
     if (!d || d->failed) return std::nullopt;
+    if (d->subtrackCount > 1) {
+        if (subtrack >= d->subtracks.size()) return std::nullopt;
+        const auto& sd = d->subtracks[subtrack];
+        if (sd.title.empty() && sd.durationMs == 0) return std::nullopt;
+        return playlist::EntryMetaUpdate{path, sd.title, sd.durationMs, subtrack};
+    }
     const std::string& title = !d->trackEn.empty() ? d->trackEn : d->trackJp;
     if (title.empty() && d->durationMs == 0) return std::nullopt;
-    return playlist::EntryMetaUpdate{path, title, d->durationMs};
+    return playlist::EntryMetaUpdate{path, title, d->durationMs, 0};
 }
 
-void AppController::syncEntryMeta(const std::filesystem::path& path)
+void AppController::syncEntryMeta(const std::filesystem::path& path, std::uint16_t subtrack)
 {
-    if (auto u = entryMetaUpdate(path))
+    if (auto u = entryMetaUpdate(path, subtrack))
         if (model_.updateEntryMeta(std::span<const playlist::EntryMetaUpdate>(&*u, 1)) > 0) markPlaylistsDirty();
+}
+
+bool AppController::expandMetaEntries(const std::filesystem::path& path, const ui::TrackDisplay& d)
+{
+    if (d.subtrackCount <= 1) return false;
+    const std::size_t activeList = model_.activeIndex();
+    bool adjustDefaultCursor = false;
+    if (pendingDefaultSubtrackPath_ && ui::pathKey(*pendingDefaultSubtrackPath_) == ui::pathKey(path)) {
+        if (activeList < model_.playlistCount()) {
+            const auto& pl = model_.playlist(activeList);
+            if (pl.cursor >= 0 && static_cast<std::size_t>(pl.cursor) < pl.entries.size()) {
+                const auto& ce = pl.entries[static_cast<std::size_t>(pl.cursor)];
+                if (ce.expandable && ui::pathKey(ce.path) == ui::pathKey(path)) adjustDefaultCursor = true;
+            }
+        }
+        pendingDefaultSubtrackPath_.reset();
+    }
+    std::vector<playlist::Entry> expanded;
+    expanded.reserve(d.subtrackCount);
+    for (std::uint16_t i = 0; i < d.subtrackCount; ++i) {
+        playlist::Entry e;
+        e.path = path;
+        e.subtrack = i;
+        if (i < d.subtracks.size()) {
+            e.title = d.subtracks[i].title;
+            e.durationMs = d.subtracks[i].durationMs;
+        }
+        expanded.push_back(std::move(e));
+    }
+    const bool expandedAny = model_.expandFileEntries(path, expanded) > 0;
+    if (expandedAny && adjustDefaultCursor && d.defaultSubtrack > 0 && d.defaultSubtrack < d.subtrackCount &&
+        activeList < model_.playlistCount()) {
+        const auto& pl = model_.playlist(activeList);
+        const std::int64_t targetIdx = pl.cursor + static_cast<std::int64_t>(d.defaultSubtrack);
+        if (pl.cursor >= 0 && targetIdx >= 0 && static_cast<std::size_t>(targetIdx) < pl.entries.size()) {
+            const auto& te = pl.entries[static_cast<std::size_t>(targetIdx)];
+            if (ui::pathKey(te.path) == ui::pathKey(path) && te.subtrack == d.defaultSubtrack)
+                (void)model_.setCursor(activeList, targetIdx);
+        }
+    }
+    return expandedAny;
 }
 
 void AppController::refreshAudioDevices()

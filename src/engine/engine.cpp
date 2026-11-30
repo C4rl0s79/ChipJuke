@@ -157,7 +157,10 @@ struct Engine::Impl {
     [[nodiscard]] DecoderConfig trackDecoderConfig() const
     {
         DecoderConfig c = cfg.decoder;
-        if (track && !track->path.empty()) c.romDirs.push_back(track->path.parent_path());
+        if (track) {
+            c.subtrack = track->subtrack;
+            if (!track->path.empty()) c.romDirs.push_back(track->path.parent_path());
+        }
         return c;
     }
 
@@ -165,26 +168,38 @@ struct Engine::Impl {
     // Zwraca false i ustawia Failed, gdy sie nie udalo (blad juz zgloszony).
     bool openTrack(SampleTime startPos, bool announce)
     {
-        dec = makeVgmDecoder();
+        dec = makeDecoder(track->formatKind);
         const auto raw = track->raw();
-        auto opened = dec->open(raw, trackDecoderConfig());
+        const DecoderConfig dcfg = trackDecoderConfig();
+        auto opened = dec->open(raw, dcfg);
         if (!opened.ok()) { fail(opened.error()); return false; }
         auto started = dec->start();
         if (!started.ok()) { fail(started.error()); return false; }
 
         TrackInfo ti = std::move(opened).value();
         // Dane z wlasnego skanu i tagi z LoadedTrack nadpisuja przyblizenia dekodera.
-        TimelineInput in;
-        in.totalTicks = track->stream.totalSamples ? track->stream.totalSamples : track->header.totalSamples;
-        in.hasLoop = track->header.hasLoop();
-        in.loopStartTick = track->stream.loopStartSample;
-        in.loopCount = modifiedLoopCount(cfg.decoder.loopCount, track->header.loopBase,
-                                         track->header.loopModifier);
-        in.sampleRate = cfg.decoder.sampleRate;
-        in.fadeMs = cfg.decoder.fadeMs;
-        in.nonLoopEnd = cfg.decoder.nonLoopEnd;
-        in.endSilenceMs = cfg.decoder.endSilenceMs;
-        tl = computeTimeline(in);
+        if (track->isGme() && track->gme && track->subtrack < track->gme->subtracks.size()) {
+            format::GmeSubtrackInfo st = track->gme->subtracks[track->subtrack];
+            if (!st.hasLength && ti.loopFrames > 0) {
+                st.introMs = ti.introFrames * 1000ull / dcfg.sampleRate;
+                st.loopMs = ti.loopFrames * 1000ull / dcfg.sampleRate;
+                st.durationMs = st.introMs + st.loopMs;
+                st.hasLength = true;
+            }
+            tl = computeGmeTimeline(st, dcfg.loopCount, dcfg.sampleRate, dcfg.fadeMs, dcfg.defaultTrackSeconds);
+        } else {
+            TimelineInput in;
+            in.totalTicks = track->stream.totalSamples ? track->stream.totalSamples : track->header.totalSamples;
+            in.hasLoop = track->header.hasLoop();
+            in.loopStartTick = track->stream.loopStartSample;
+            in.loopCount = modifiedLoopCount(cfg.decoder.loopCount, track->header.loopBase,
+                                             track->header.loopModifier);
+            in.sampleRate = cfg.decoder.sampleRate;
+            in.fadeMs = cfg.decoder.fadeMs;
+            in.nonLoopEnd = cfg.decoder.nonLoopEnd;
+            in.endSilenceMs = cfg.decoder.endSilenceMs;
+            tl = computeTimeline(in);
+        }
 
         ti.introFrames = tl.introFrames;
         ti.loopFrames = tl.loopFrames;

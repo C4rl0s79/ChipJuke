@@ -247,6 +247,55 @@ endif()
 add_subdirectory(external/libvgm EXCLUDE_FROM_ALL)
 
 # ---------------------------------------------------------------------------
+# game-music-emu / libgme (external/game-music-emu, submodul).
+# Obsluguje formaty emulowane z CPU (NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP).
+# VGM/VGZ i GYM wylaczamy (VGM/VGZ realizuje libvgm z dekodowaniem nut).
+# Dekompresje gzip wykonuje vgmplay::format, wiec GME_ZLIB=OFF.
+# ---------------------------------------------------------------------------
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/game-music-emu/CMakeLists.txt")
+    message(FATAL_ERROR
+        "Brak external/game-music-emu. Uruchom: git submodule update --init --recursive")
+endif()
+
+macro(vgmplay_gme_opt name value)
+    set(${name} ${value} CACHE BOOL "libgme (ustawione przez vgmplay)" FORCE)
+endmacro()
+
+vgmplay_gme_opt(GME_BUILD_SHARED   OFF)
+vgmplay_gme_opt(GME_BUILD_STATIC   ON)
+vgmplay_gme_opt(GME_BUILD_TESTING  OFF)
+vgmplay_gme_opt(GME_BUILD_EXAMPLES OFF)
+vgmplay_gme_opt(GME_ENABLE_UBSAN   OFF)
+vgmplay_gme_opt(GME_ENABLE_ASAN    OFF)
+vgmplay_gme_opt(GME_ZLIB           OFF)
+vgmplay_gme_opt(USE_GME_AY         ON)
+vgmplay_gme_opt(USE_GME_GBS        ON)
+vgmplay_gme_opt(USE_GME_HES        ON)
+vgmplay_gme_opt(USE_GME_KSS        ON)
+vgmplay_gme_opt(USE_GME_NSF        ON)
+vgmplay_gme_opt(USE_GME_NSFE       ON)
+vgmplay_gme_opt(USE_GME_SAP        ON)
+vgmplay_gme_opt(USE_GME_SPC        ON)
+vgmplay_gme_opt(USE_GME_SP2        OFF)
+vgmplay_gme_opt(USE_GME_VGM        OFF)
+vgmplay_gme_opt(USE_GME_GYM        OFF)
+set(GME_YM2612_EMU "Nuked" CACHE STRING "libgme (ustawione przez vgmplay)" FORCE)
+
+add_subdirectory(external/game-music-emu EXCLUDE_FROM_ALL)
+
+# Pod clang-cl (MSVC=TRUE oraz CMAKE_CXX_COMPILER_ID="Clang", np. preset clang-cl-asan-fuzz)
+# CMakeLists submodulu game-music-emu dopisuje flagi sterownika GNU (-fno-rtti, -fno-exceptions, -fwrapv).
+# Zastepujemy -fwrapv na gme_static odpowiednikami clang-cl bez modyfikowania zrodel submodulu.
+if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND TARGET gme_static)
+    get_target_property(_vgmplay_gme_opts gme_static COMPILE_OPTIONS)
+    if(_vgmplay_gme_opts)
+        list(REMOVE_ITEM _vgmplay_gme_opts "-fwrapv")
+        set_target_properties(gme_static PROPERTIES COMPILE_OPTIONS "${_vgmplay_gme_opts}")
+    endif()
+    target_compile_options(gme_static PRIVATE /GR- /EHs-c- /clang:-fwrapv -Wno-unknown-argument)
+endif()
+
+# ---------------------------------------------------------------------------
 # Moduly vgmplay. Kazdy ma wlasny CMakeLists.txt i cel vgmplay_<modul>
 # (alias vgmplay::<modul>). Zaleznosci miedzy modulami deklaruje sam modul.
 # ---------------------------------------------------------------------------

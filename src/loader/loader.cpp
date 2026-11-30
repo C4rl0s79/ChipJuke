@@ -41,10 +41,15 @@ namespace {
     return true;
 }
 
+[[nodiscard]] std::uint64_t msToVgmTicks(std::uint64_t ms) noexcept
+{
+    return (ms / 1000ull) * format::kVgmSampleRate + (ms % 1000ull) * format::kVgmSampleRate / 1000ull;
+}
+
 // Wspolna czesc: dane (juz w pamieci) -> LoadedTrack. `owned` (jesli nie null) jest przejmowany bez kopii.
 Result<LoadedTrack> loadImpl(std::span<const std::uint8_t> input, ByteBuffer* owned,
                              const std::filesystem::path& path, const format::Limits& limits,
-                             const CancelToken& cancel)
+                             const CancelToken& cancel, std::uint16_t subtrack)
 {
     if (cancel.isCancelled()) return cancelled();
 
@@ -61,6 +66,60 @@ Result<LoadedTrack> loadImpl(std::span<const std::uint8_t> input, ByteBuffer* ow
         dec.wasGzip = false;
     }
     if (cancel.isCancelled()) return cancelled();
+
+    // Podwojny gzip (1F 8B wewnatrz gzip) odrzucamy od razu z kodem BadSignature (zgodnie z kontraktem format.hpp).
+    if (isGzipMagic(dec.bytes))
+        return makeError(ErrorCode::BadSignature, "nested gzip is not supported", 0);
+
+    const auto fmt = format::identifyTrackFormat(dec.bytes);
+    if (fmt && *fmt != format::TrackFormat::Vgm) {
+        auto gh = format::parseGmeHeader(dec.bytes, limits);
+        if (!gh) return gh.error();
+        if (cancel.isCancelled()) return cancelled();
+        format::GmeHeaderInfo ginfo = std::move(gh).value();
+        if (subtrack == kDefaultSubtrack)
+            subtrack = ginfo.defaultSubtrack < ginfo.trackCount ? ginfo.defaultSubtrack : 0;
+        if (subtrack >= ginfo.trackCount)
+            return makeError(ErrorCode::InvalidArgument, "subtrack index out of range");
+
+        LoadedTrack track;
+        track.formatKind = ginfo.format;
+        track.subtrack = subtrack;
+        track.subtrackCount = ginfo.trackCount;
+        track.header.fileSize = dec.bytes.size();
+        track.gd3 = ginfo.tags;
+        const format::GmeSubtrackInfo& st = ginfo.subtracks[subtrack];
+        if (!st.title.empty()) {
+            track.gd3.trackEn = st.title;
+            track.gd3.present = true;
+        } else if (ginfo.trackCount > 1 && !track.gd3.gameEn.empty()) {
+            track.gd3.trackEn = track.gd3.gameEn + " #" + std::to_string(static_cast<unsigned>(subtrack) + 1u);
+            track.gd3.present = true;
+        }
+        const std::uint64_t durMs = st.hasLength ? st.durationMs : format::kDefaultGmeDurationMs;
+        track.stream.totalSamples = msToVgmTicks(durMs);
+        track.stream.hasEndCommand = st.hasLength && st.loopMs == 0;
+        if (st.loopMs > 0) {
+            track.stream.loopStartSample = msToVgmTicks(st.introMs);
+            const std::uint64_t loopTicks = msToVgmTicks(st.loopMs);
+            track.header.loopSamples = static_cast<std::uint32_t>(
+                std::min<std::uint64_t>(loopTicks, (std::numeric_limits<std::uint32_t>::max)()));
+            track.header.loopOffset = 1; // niezerowy znacznik aktywnej petli dla hasLoop()
+        }
+        track.warnings = ginfo.warnings;
+        track.gme = std::move(ginfo);
+
+        const std::size_t rawSize = dec.bytes.size();
+        dec.bytes.resize(rawSize + format::kParserPadding, 0);
+        track.bytes = std::make_shared<const ByteBuffer>(std::move(dec.bytes));
+        track.path = path;
+        track.wasGzip = dec.wasGzip;
+        return track;
+    }
+
+    if (subtrack == kDefaultSubtrack) subtrack = 0;
+    if (subtrack != 0)
+        return makeError(ErrorCode::InvalidArgument, "VGM tracks do not have subtracks");
 
     LoadedTrack track;
     {
@@ -276,7 +335,7 @@ Result<ByteBuffer> readFile(const std::filesystem::path& path, const format::Lim
 } // namespace
 
 Result<LoadedTrack> loadTrackFromFile(const std::filesystem::path& path, const format::Limits& limits,
-                                      const CancelToken& cancel)
+                                      const CancelToken& cancel, std::uint16_t subtrack)
 {
     return guarded([&]() -> Result<LoadedTrack> {
         if (path.empty()) return makeError(ErrorCode::InvalidArgument, "empty path");
@@ -285,14 +344,15 @@ Result<LoadedTrack> loadTrackFromFile(const std::filesystem::path& path, const f
         auto data = readFile(path, limits, cancel);
         if (!data) return data.error();
         ByteBuffer buf = std::move(data).value();
-        return loadImpl(buf, &buf, path, limits, cancel);
+        return loadImpl(buf, &buf, path, limits, cancel, subtrack);
     });
 }
 
 Result<LoadedTrack> loadTrackFromMemory(std::span<const std::uint8_t> input, const std::filesystem::path& path,
-                                        const format::Limits& limits, const CancelToken& cancel)
+                                        const format::Limits& limits, const CancelToken& cancel,
+                                        std::uint16_t subtrack)
 {
-    return guarded([&]() -> Result<LoadedTrack> { return loadImpl(input, nullptr, path, limits, cancel); });
+    return guarded([&]() -> Result<LoadedTrack> { return loadImpl(input, nullptr, path, limits, cancel, subtrack); });
 }
 
 } // namespace vgmplay::loader

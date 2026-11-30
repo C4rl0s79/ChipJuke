@@ -1,4 +1,5 @@
 #include "vgmplay_ui/file_browser.h"
+#include "vgmplay/format.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -133,7 +134,7 @@ bool matchesMode(const fs::path& filename, BrowserMode mode)
     const std::wstring n = filename.filename().wstring();
     switch (mode) {
     case BrowserMode::AddFiles:
-        return endsWithNoCase(n, L".vgm") || endsWithNoCase(n, L".vgz") || endsWithNoCase(n, L".vgm.gz");
+        return format::isSupportedExtension(filename);
     case BrowserMode::ImportM3u: return endsWithNoCase(n, L".m3u") || endsWithNoCase(n, L".m3u8");
     default: return false;
     }

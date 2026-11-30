@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -27,14 +28,21 @@ namespace vgmplay::loader {
 struct LoadedTrack {
     // Surowe (rozpakowane) bajty + kParserPadding zer na koncu. Rozmiar kontenera =
     // header.fileSize + format::kParserPadding. Wlasciciel: shared_ptr; dekoder kopiuje
-    // dane do libvgm, wiec nie musi trzymac wskaznika po open().
+    // dane do emulatora, wiec nie musi trzymac wskaznika po open().
     std::shared_ptr<const ByteBuffer> bytes;
+    format::TrackFormat formatKind = format::TrackFormat::Vgm;
+    std::uint16_t subtrack = 0;        // wybrana podsciezka (0-based; dla VGM/SPC zawsze 0)
+    std::uint16_t subtrackCount = 1;   // liczba podsciezek w pliku (>= 1)
     format::HeaderInfo header;
     format::Gd3Tag gd3;
     format::StreamReport stream;       // PRAWDZIWA dlugosc w tickach (stream.totalSamples)
+    std::optional<format::GmeHeaderInfo> gme; // metadane kontenera i podsciezek dla formatow GME
     std::filesystem::path path;        // sciezka zrodlowa (pusta dla ladowania z pamieci)
     bool wasGzip = false;
     std::vector<Warning> warnings;     // zsumowane: header + stream + gd3 + loader
+
+    [[nodiscard]] bool isVgm() const noexcept { return formatKind == format::TrackFormat::Vgm; }
+    [[nodiscard]] bool isGme() const noexcept { return formatKind != format::TrackFormat::Vgm; }
 
     // Widok surowych bajtow BEZ paddingu (header.fileSize).
     [[nodiscard]] std::span<const std::uint8_t> raw() const noexcept
@@ -45,17 +53,24 @@ struct LoadedTrack {
     }
 };
 
-// Wczytuje plik, rozpakowuje gzip, waliduje (header, stream, GD3) i dopelnia bufor.
+// Specjalna wartosc `subtrack` oznaczajaca domyslna podsciezke z naglowka kontenera GME
+// (np. `first_track - 1` w NSF/GBS, `first_track` w HES/AY, `DEFSONG` w SAP; dla VGM/SPC = 0).
+inline constexpr std::uint16_t kDefaultSubtrack = 0xFFFFu;
+
+// Wczytuje plik, rozpakowuje gzip, waliduje (VGM albo kontener GME) i dopelnia bufor.
 // Kolejnosc kontroli i kody bledow: ADR 0002 pkt 8. Niekrytyczny blad GD3 = ostrzezenie.
+// `subtrack` wybiera 0-based podsciezke w plikach wielosciezkowych GME (lub kDefaultSubtrack; dla VGM musi wynosic 0 lub kDefaultSubtrack).
 // cancel sprawdzany miedzy etapami (Cancelled).
 [[nodiscard]] Result<LoadedTrack> loadTrackFromFile(const std::filesystem::path& path,
                                                     const format::Limits& limits = {},
-                                                    const CancelToken& cancel = {});
+                                                    const CancelToken& cancel = {},
+                                                    std::uint16_t subtrack = 0);
 
 // To samo z bufora w pamieci (testy, przyszle archiwa ZIP); path tylko informacyjnie.
 [[nodiscard]] Result<LoadedTrack> loadTrackFromMemory(std::span<const std::uint8_t> input,
                                                       const std::filesystem::path& path = {},
                                                       const format::Limits& limits = {},
-                                                      const CancelToken& cancel = {});
+                                                      const CancelToken& cancel = {},
+                                                      std::uint16_t subtrack = 0);
 
 } // namespace vgmplay::loader

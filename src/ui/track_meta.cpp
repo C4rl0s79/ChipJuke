@@ -16,8 +16,12 @@ std::wstring pathKey(const std::filesystem::path& p)
 
 std::string entryTitle(const playlist::Entry& e, const TrackMetaStore* meta, format::Gd3Language lang)
 {
-    if (meta) {
-        if (const TrackDisplay* d = meta->find(e.path)) {
+    const TrackDisplay* d = meta ? meta->find(e.path) : nullptr;
+    if (d) {
+        if (d->subtrackCount > 1) {
+            if (e.subtrack < d->subtracks.size() && !d->subtracks[e.subtrack].title.empty())
+                return sanitizeForDisplay(d->subtracks[e.subtrack].title);
+        } else {
             const std::string& a = lang == format::Gd3Language::Jp ? d->trackJp : d->trackEn;
             const std::string& b = lang == format::Gd3Language::Jp ? d->trackEn : d->trackJp;
             if (!a.empty()) return sanitizeForDisplay(a);
@@ -27,16 +31,23 @@ std::string entryTitle(const playlist::Entry& e, const TrackMetaStore* meta, for
     if (!e.title.empty()) return sanitizeForDisplay(e.title);
     const auto u8 = e.path.filename().u8string();
     std::string name = sanitizeForDisplay(std::string(u8.begin(), u8.end()));
-    if (meta) {
-        if (const TrackDisplay* d = meta->find(e.path); d && d->cloud) name += std::string("  [") + tr(Str::CloudTag) + "]";
-    }
+    if (e.subtrack > 0 || (d && d->subtrackCount > 1))
+        name += " #" + std::to_string(static_cast<unsigned>(e.subtrack) + 1u);
+    if (d && d->cloud) name += std::string("  [") + tr(Str::CloudTag) + "]";
     return name;
 }
 
 std::uint64_t entryDurationMs(const playlist::Entry& e, const TrackMetaStore* meta)
 {
     if (meta) {
-        if (const TrackDisplay* d = meta->find(e.path); d && d->durationMs) return d->durationMs;
+        if (const TrackDisplay* d = meta->find(e.path)) {
+            if (d->subtrackCount > 1) {
+                if (e.subtrack < d->subtracks.size() && d->subtracks[e.subtrack].durationMs)
+                    return d->subtracks[e.subtrack].durationMs;
+            } else if (d->durationMs) {
+                return d->durationMs;
+            }
+        }
     }
     return e.durationMs;
 }

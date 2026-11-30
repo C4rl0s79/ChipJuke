@@ -112,7 +112,7 @@ inline bool hitsKnownOpenBug(Bytes in)
 }
 #endif
 
-// Cel 5: pelny loadTrackFromMemory + render ~2 s audio przez dekoder (libvgm).
+// Cel 5: pelny loadTrackFromMemory + render ~2 s audio przez dekoder (libvgm / libgme).
 inline bool runDecode(Bytes in)
 {
 #ifdef VGMPLAY_FUZZ_SKIP_OPEN_BUGS
@@ -120,11 +120,13 @@ inline bool runDecode(Bytes in)
 #endif
     auto t = loader::loadTrackFromMemory(in, {}, smallLimits());
     if (!t) return true;
-    auto dec = engine::makeVgmDecoder();
+    auto dec = engine::makeDecoder(t.value().formatKind);
     DecoderConfig cfg;
     cfg.sampleRate = 44100;
     cfg.loopCount = 1;
     cfg.fadeMs = 100;
+    cfg.subtrack = t.value().subtrack;
+    cfg.defaultTrackSeconds = 2;
     if (!dec->open(t.value().raw(), cfg).ok()) return true;
     if (!dec->start().ok()) return true;
     std::vector<float> buf(2u * kMaxBlockFrames);
@@ -214,7 +216,7 @@ inline bool runLibraryCache(Bytes in)
 inline bool runPattern(Bytes in)
 {
     auto t = loader::loadTrackFromMemory(in, {}, smallLimits());
-    if (!t) return true;
+    if (!t || !t.value().isVgm()) return true;
     static constexpr std::uint32_t kRowTicks[] = {2205, 735, 64, 44100};
     chipstate::PatternOptions opt;
     opt.rowTicks = kRowTicks[in.size() % 4];
@@ -223,6 +225,41 @@ inline bool runPattern(Bytes in)
     if (!p) return true;
     const auto& pat = p.value();
     return pat.cells.size() == static_cast<std::size_t>(pat.rowCount) * pat.channels.size();
+}
+
+// Cel 11: pre-walidacja GME (parseGmeHeader) + otwarcie i krotki render GmeDecoder.
+inline bool runGme(Bytes in)
+{
+    const auto lim = smallLimits();
+    auto d = format::decompressIfGzip(in, lim);
+    if (!d) return true;
+    const auto& raw = d.value().bytes;
+    auto gh = format::parseGmeHeader(raw, lim);
+    if (!gh) return true;
+    const auto& info = gh.value();
+    if (info.trackCount == 0 || info.trackCount > format::kMaxGmeSubtracks ||
+        info.subtracks.size() != info.trackCount)
+        return false;
+    for (const std::string* f : {&info.tags.trackEn, &info.tags.gameEn, &info.tags.systemEn,
+                                 &info.tags.authorEn, &info.tags.releaseDate, &info.tags.converter,
+                                 &info.tags.notes}) {
+        if (f->size() > lim.maxTagFieldBytes) return false;
+    }
+    auto dec = engine::makeGmeDecoder();
+    DecoderConfig cfg;
+    cfg.sampleRate = 44100;
+    cfg.loopCount = 1;
+    cfg.fadeMs = 50;
+    cfg.defaultTrackSeconds = 1;
+    cfg.subtrack = static_cast<std::uint16_t>(in.size() % info.trackCount);
+    if (!dec->open(raw, cfg).ok()) return true;
+    if (!dec->start().ok()) return true;
+    std::vector<float> buf(2u * kMaxBlockFrames);
+    for (int step = 0; step < 8; ++step) {
+        const auto r = dec->render(buf.data(), kMaxBlockFrames, nullptr);
+        if (r.ended || r.frames == 0) break;
+    }
+    return true;
 }
 
 } // namespace vgmplay::fuzz

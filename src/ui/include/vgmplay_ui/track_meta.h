@@ -9,12 +9,21 @@
 #include <filesystem>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace vgmplay::ui {
+
+struct SubtrackDisplay {
+    std::string title;
+    std::uint64_t durationMs = 0;
+};
 
 struct TrackDisplay {
     std::string trackEn, trackJp;   // tytuly GD3 (UTF-8, puste = brak)
     std::uint64_t durationMs = 0;   // 0 = nieznana
+    std::uint16_t subtrackCount = 1;
+    std::uint16_t defaultSubtrack = 0;
+    std::vector<SubtrackDisplay> subtracks; // dla plikow wielosciezkowych GME
     bool cloud = false;             // plik w chmurze (placeholder), nie pobrany - metadane pominiete
     bool failed = false;            // odczyt metadanych sie nie udal (nie ponawiamy)
 };

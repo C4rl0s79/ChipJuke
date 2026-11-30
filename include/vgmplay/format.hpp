@@ -8,8 +8,11 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "vgmplay/chips.hpp"
@@ -163,5 +166,62 @@ struct StreamReport {
 //  * 0x1C/0x20 := 0 gdy stream.loopDisabled (blok PCM w/za punktem petli).
 // Nie zmienia HeaderInfo - wywolujacy sam zeruje loopOffset/loopSamples, jesli ich uzywa.
 void applyLibvgmPatches(std::span<std::uint8_t> raw, const HeaderInfo& header, const StreamReport& stream) noexcept;
+
+// ---------------------------------------------------------------------------
+// Formaty obslugiwane przez Game_Music_Emu (libgme) oraz wspolne rozpoznawanie
+// ---------------------------------------------------------------------------
+
+enum class TrackFormat : std::uint8_t {
+    Vgm = 0,
+    Ay,
+    Gbs,
+    Hes,
+    Kss,
+    Nsf,
+    Nsfe,
+    Sap,
+    Spc,
+};
+
+// Limit liczby podsciezek w pojedynczym pliku wielosciezkowym (HES/KSS maja maks. 256).
+inline constexpr std::uint16_t kMaxGmeSubtracks = 256;
+// Domyslny czas odtwarzania dla formatow CPU bez zapisanej dlugosci (2 min 30 s, jak w libgme).
+inline constexpr std::uint64_t kDefaultGmeDurationMs = 150'000;
+// Limit rozmiaru surowego pliku GME (libgme uzywa signed long; 32 MiB chroni przed zawinieciem).
+inline constexpr std::uint64_t kMaxGmeBytes = 32ull << 20;
+
+[[nodiscard]] std::string_view trackFormatName(TrackFormat fmt) noexcept;
+
+// Lista rozszerzen obslugiwanych przez aplikacje i skaner biblioteki (male litery, z kropka).
+[[nodiscard]] const std::vector<std::string>& supportedExtensions();
+[[nodiscard]] bool isSupportedExtension(const std::filesystem::path& path) noexcept;
+
+// Rozpoznaje format po sygnaturze na poczatku rozpakowanego bufora; nullopt = nieznany.
+[[nodiscard]] std::optional<TrackFormat> identifyTrackFormat(std::span<const std::uint8_t> raw) noexcept;
+
+struct GmeSubtrackInfo {
+    std::uint16_t index = 0;          // 0-based indeks podsciezki dla gme_start_track
+    std::string title;                // zsanityzowany UTF-8; pusty = brak indywidualnego tytulu
+    std::uint64_t durationMs = 0;     // czas jednego przejscia (ms); 0 = nieznany
+    std::uint64_t introMs = 0;
+    std::uint64_t loopMs = 0;         // >0 gdy znana petla
+    std::uint32_t fadeMs = 0;         // >0 gdy plik deklaruje wlasne wyciszenie
+    bool hasLength = false;           // true gdy durationMs pochodzi z metadanych pliku
+};
+
+struct GmeHeaderInfo {
+    TrackFormat format = TrackFormat::Vgm;
+    std::uint16_t trackCount = 0;       // >= 1, <= kMaxGmeSubtracks
+    std::uint16_t defaultSubtrack = 0;  // 0-based (np. first_track - 1 w NSF/GBS)
+    bool fixedTrackCount = false;       // true dla HES i KSCC (stale 256 sciezek bez listy w naglowku)
+    Gd3Tag tags;                        // wspolne metadane pliku (gra, autor, system, komentarz)
+    std::vector<GmeSubtrackInfo> subtracks;
+    std::vector<Warning> warnings;
+};
+
+// Waliduje naglowek/kontener pliku GME (NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) przed przekazaniem
+// do libgme (obrona w glebi) i wyciaga metadane oraz liste podsciezek bez uzycia libgme.
+[[nodiscard]] Result<GmeHeaderInfo> parseGmeHeader(std::span<const std::uint8_t> file,
+                                                   const Limits& limits = {});
 
 } // namespace vgmplay::format

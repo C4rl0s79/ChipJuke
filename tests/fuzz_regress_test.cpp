@@ -65,6 +65,7 @@ TEST_CASE("fuzz regress: korpusy odtwarzaja sie bez naruszenia niezmiennikow")
         {"decode", runDecode},              {"pattern", runPattern},
         {"settings", runSettings},          {"playlist_json", runPlaylistJson},
         {"m3u", runM3u},                    {"library_cache", runLibraryCache},
+        {"gme", runGme},
     };
     for (const Case& c : cases) {
         SUBCASE(c.dir)
@@ -93,5 +94,6 @@ TEST_CASE("fuzz regress: puste i skrajne wejscia nie przewracaja celow")
         CHECK(runPlaylistJson(b));
         CHECK(runM3u(b));
         CHECK(runLibraryCache(b));
+        CHECK(runGme(b));
     }
 }

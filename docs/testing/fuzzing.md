@@ -15,6 +15,7 @@ naruszeniu niezmiennika). Uzywaja ich cienkie `fuzz_*.cpp` (libFuzzer) oraz `tes
 | fuzz_playlist_json | playlist::loadJson (+ idempotencja saveJson) | playlist.dict | make_seeds.py |
 | fuzz_m3u | playlist::importM3u (4 warianty opcji) + exportM3u | m3u.dict | make_seeds.py |
 | fuzz_library_cache | MetaCache::fromJson (+ toJson) | library_cache.dict | make_seeds.py |
+| fuzz_gme | decompressIfGzip -> parseGmeHeader -> GmeDecoder | - | `fuzz/corpus/gme/` |
 
 ## Budowa i uruchomienie
 
@@ -25,7 +26,7 @@ cmake --build --preset clang-cl-asan-fuzz
 fuzz_settings.exe -max_total_time=600 -jobs=2 -workers=2 -dict=fuzz/settings.dict <korpus_roboczy> <ziarna>
 ```
 
-Wymaga PATH z `clang-cl` i `clang_rt.asan_dynamic-x86_64.dll` (katalog jak wyzej). Moduly vgmplay i libvgm sa
+Wymaga PATH z `clang-cl` i `clang_rt.asan_dynamic-x86_64.dll` (katalog jak wyzej). Moduly vgmplay, libvgm i gme_static sa
 kompilowane z `-fsanitize=fuzzer-no-link` (inaczej libFuzzer nie widzi pokrycia poza celem).
 `VGMPLAY_FUZZ_SKIP_OPEN_BUGS=ON` pomija wejscia z zegarami ukladow < 256 Hz (znany blad dzielenia przez zero,
 `fuzz/crashes/README.md`); po naprawie usunac filtr `hitsKnownOpenBug`.

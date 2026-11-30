@@ -149,6 +149,8 @@ Result<M3uImportResult> importM3u(std::string_view text, const M3uImportOptions&
         bool havePending = false;
         std::uint64_t pendingMs = 0;
         std::string pendingTitle;
+        bool havePendingSubtrack = false;
+        std::uint16_t pendingSubtrack = 0;
         std::size_t lineNo = 0;
 
         std::size_t pos = 0;
@@ -185,13 +187,25 @@ Result<M3uImportResult> importM3u(std::string_view text, const M3uImportOptions&
                     pendingMs = parseDurationMs(dur);
                     pendingTitle = comma == std::wstring::npos ? std::string() : fsutil::sanitizeTitle(fsutil::wideToUtf8(trim(rest.substr(comma + 1))));
                     havePending = true;
+                } else if (line.rfind(L"#EXTSUBTRACK:", 0) == 0) {
+                    const std::wstring subStr = trim(line.substr(13));
+                    if (!subStr.empty() && subStr.size() <= 4 &&
+                        std::all_of(subStr.begin(), subStr.end(), [](wchar_t ch) { return ch >= L'0' && ch <= L'9'; })) {
+                        const unsigned long v = std::wcstoul(subStr.c_str(), nullptr, 10);
+                        if (v < 256ul) {
+                            pendingSubtrack = static_cast<std::uint16_t>(v);
+                            havePendingSubtrack = true;
+                        }
+                    }
                 }
                 continue;   // #EXTM3U i inne komentarze
             }
 
             // --- pozycja ---
             const bool hadInfo = havePending;
+            const bool hadSubtrack = havePendingSubtrack;
             havePending = false;
+            havePendingSubtrack = false;
             if (res.entries.size() >= maxEntries) {
                 warn(WarningCode::LimitReached, "entry limit reached; remaining lines ignored");
                 break;
@@ -225,6 +239,7 @@ Result<M3uImportResult> importM3u(std::string_view text, const M3uImportOptions&
                 e.durationMs = pendingMs;
                 e.title = std::move(pendingTitle);
             }
+            if (hadSubtrack) e.subtrack = pendingSubtrack;
             pendingTitle.clear();
             res.entries.push_back(std::move(e));
         }
@@ -254,6 +269,9 @@ std::string exportM3u(const Playlist& list, const M3uExportOptions& options)
             for (wchar_t& ch : title) if (ch == L'\r' || ch == L'\n') ch = L' ';
             const long long sec = e.durationMs == 0 ? -1 : static_cast<long long>((e.durationMs + 500) / 1000);
             emit(L"#EXTINF:" + std::to_wstring(sec) + L"," + title + L"\r\n");
+        }
+        if (e.subtrack != 0) {
+            emit(L"#EXTSUBTRACK:" + std::to_wstring(e.subtrack) + L"\r\n");
         }
         fs::path p = e.path;
         if (!base.empty() && p.is_absolute()) {

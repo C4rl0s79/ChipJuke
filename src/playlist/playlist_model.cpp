@@ -258,9 +258,9 @@ Result<std::size_t> PlaylistModel::previous(RepeatMode repeat)
 }
 
 std::size_t PlaylistModel::updateEntryMeta(const std::filesystem::path& path, std::string_view title,
-                                           std::uint64_t durationMs)
+                                           std::uint64_t durationMs, std::uint16_t subtrack)
 {
-    const EntryMetaUpdate u{path, std::string(title), durationMs};
+    const EntryMetaUpdate u{path, std::string(title), durationMs, subtrack};
     return updateEntryMeta(std::span<const EntryMetaUpdate>(&u, 1));
 }
 
@@ -270,12 +270,18 @@ std::size_t PlaylistModel::updateEntryMeta(std::span<const EntryMetaUpdate> upda
         std::string title;   // oczyszczony; pusty = nie zmieniaj tytulu
         std::uint64_t durationMs;
     };
-    // Klucz jak przy deduplikacji skanu: sciezka znormalizowana (separatory), bez rozrozniania wielkosci liter.
+    // Klucz: sciezka znormalizowana (bez rozrozniania wielkosci liter) + "#subtrack".
+    auto makeKey = [](const std::filesystem::path& p, std::uint16_t sub) {
+        std::wstring k = fsutil::foldPathKey(p.lexically_normal().native());
+        k.push_back(L'#');
+        k += std::to_wstring(sub);
+        return k;
+    };
     std::unordered_map<std::wstring, Val> map;
     map.reserve(updates.size());
     for (const EntryMetaUpdate& u : updates) {
         if (u.path.empty()) continue;
-        std::wstring key = fsutil::foldPathKey(u.path.lexically_normal().native());
+        std::wstring key = makeKey(u.path, u.subtrack);
         std::string clean = fsutil::sanitizeTitle(u.title);
         const std::uint64_t dur = fsutil::clampDurationMs(u.durationMs);
         auto [it, inserted] = map.try_emplace(std::move(key), Val{clean, dur});
@@ -288,7 +294,7 @@ std::size_t PlaylistModel::updateEntryMeta(std::span<const EntryMetaUpdate> upda
     std::size_t changed = 0;
     for (Playlist& p : lists_) {
         for (Entry& e : p.entries) {
-            const auto it = map.find(fsutil::foldPathKey(e.path.lexically_normal().native()));
+            const auto it = map.find(makeKey(e.path, e.subtrack));
             if (it == map.end()) continue;
             const std::string& newTitle = it->second.title.empty() ? e.title : it->second.title;
             if (e.title == newTitle && e.durationMs == it->second.durationMs) continue;
@@ -298,6 +304,50 @@ std::size_t PlaylistModel::updateEntryMeta(std::span<const EntryMetaUpdate> upda
         }
     }
     return changed;
+}
+
+std::size_t PlaylistModel::expandFileEntries(const std::filesystem::path& path, std::span<const Entry> expanded)
+{
+    if (path.empty() || expanded.empty()) return 0;
+    const std::wstring target = fsutil::foldPathKey(path.lexically_normal().native());
+    std::size_t expandedFiles = 0;
+    try {
+        std::vector<Entry> sanitized;
+        sanitized.reserve(expanded.size());
+        for (const Entry& src : expanded) {
+            Entry clean = src;
+            clean.title = fsutil::sanitizeTitle(clean.title);
+            clean.durationMs = fsutil::clampDurationMs(clean.durationMs);
+            clean.expandable = false;
+            sanitized.push_back(std::move(clean));
+        }
+        for (Playlist& p : lists_) {
+            for (std::size_t i = 0; i < p.entries.size();) {
+                Entry& cur = p.entries[i];
+                if (!cur.expandable || fsutil::foldPathKey(cur.path.lexically_normal().native()) != target) {
+                    ++i;
+                    continue;
+                }
+                const std::size_t extra = sanitized.size() - 1;
+                if (p.entries.size() + extra > kMaxEntriesPerList) {
+                    cur.expandable = false;
+                    ++i;
+                    continue;
+                }
+                cur = sanitized[0];
+                if (extra > 0) {
+                    p.entries.insert(p.entries.begin() + static_cast<std::ptrdiff_t>(i + 1),
+                                     sanitized.begin() + 1, sanitized.end());
+                    if (p.cursor > static_cast<std::int64_t>(i)) p.cursor += static_cast<std::int64_t>(extra);
+                }
+                ++expandedFiles;
+                i += sanitized.size();
+            }
+        }
+    } catch (const std::bad_alloc&) {
+        // Przy braku pamieci pozostawiamy nierozwiniete wpisy bez psucia modelu.
+    }
+    return expandedFiles;
 }
 
 } // namespace vgmplay::playlist
