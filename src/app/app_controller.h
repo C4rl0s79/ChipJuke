@@ -163,6 +163,7 @@ private:
         std::filesystem::path path;
         CancelToken cancel;
         bool autoplay = true;
+        std::uint16_t subtrack = 0;
     };
     struct ScanEntry {
         std::unique_ptr<library::ScanJob> job;
@@ -172,6 +173,7 @@ private:
     struct Restore {
         std::filesystem::path path;
         std::uint64_t positionMs = 0;
+        std::uint16_t subtrack = 0;
     };
     struct PatternJob {
         std::uint64_t gen = 0;
@@ -195,7 +197,7 @@ private:
         std::optional<Result<loader::LoadedTrack>> result;
     };
 
-    void loadFileEx(const std::filesystem::path& path, bool autoplay);
+    void loadFileEx(const std::filesystem::path& path, bool autoplay, std::uint16_t subtrack = 0);
     void workerLoop();
 
     // --- playlisty, ustawienia, sesja (watek UI) ---
@@ -212,8 +214,10 @@ private:
     void markPlaylistsDirty();
     void applyRuntimeSettings(const settings::Settings& old, bool initial);
     void switchAudioDevice();                                  // [E3] ponowne otwarcie wyjscia dla settings_.audio.device
-    [[nodiscard]] std::optional<playlist::EntryMetaUpdate> entryMetaUpdate(const std::filesystem::path& path) const;
-    void syncEntryMeta(const std::filesystem::path& path);     // [E3] tytul/dlugosc do wpisow playlist (updateEntryMeta)
+    [[nodiscard]] std::optional<playlist::EntryMetaUpdate> entryMetaUpdate(const std::filesystem::path& path,
+                                                                           std::uint16_t subtrack = 0) const;
+    void syncEntryMeta(const std::filesystem::path& path, std::uint16_t subtrack = 0);     // [E3] tytul/dlugosc do wpisow playlist (updateEntryMeta)
+    bool expandMetaEntries(const std::filesystem::path& path, const ui::TrackDisplay& d);
     void loadCursor(bool autoplay);
     void onTrackEnded();
     std::size_t addEntries(std::size_t list, std::vector<playlist::Entry> entries, bool playIfIdle,

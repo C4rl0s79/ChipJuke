@@ -2,6 +2,7 @@
 add_library(vgmplay_format STATIC
     chips.cpp
     gd3.cpp
+    gme.cpp
     gzip.cpp
     header.cpp
     stream.cpp

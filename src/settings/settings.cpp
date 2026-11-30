@@ -344,6 +344,10 @@ Result<Settings> fromJson(std::string_view text, std::vector<Warning>* warnings,
                 else c.warn("session.trackPath rejected (relative, URL, network or device path)");
             }
             if (getUint(c, *se, "positionMs", u)) s.session.positionMs = (std::min<std::uint64_t>)(u, 24ull * 3600 * 1000);
+            if (getUint(c, *se, "trackSubtrack", u)) {
+                if (u < format::kMaxGmeSubtracks) s.session.trackSubtrack = static_cast<std::uint16_t>(u);
+                else c.warn("session.trackSubtrack out of range, ignored");
+            }
         }
         return s;
     } catch (const std::bad_alloc&) {
@@ -391,7 +395,9 @@ std::string toJson(const Settings& s)
     json recent = json::array();
     for (const std::string& r : s.library.recentFolders) recent.push_back(r);
     root["library"] = {{"allowNetworkPaths", s.library.allowNetworkPaths}, {"recentFolders", std::move(recent)}};
-    root["session"] = {{"trackPath", s.session.trackPath}, {"positionMs", s.session.positionMs}};
+    json sess = {{"trackPath", s.session.trackPath}, {"positionMs", s.session.positionMs}};
+    if (s.session.trackSubtrack != 0) sess["trackSubtrack"] = s.session.trackSubtrack;
+    root["session"] = std::move(sess);
     return root.dump(2, ' ', false, json::error_handler_t::replace) + "\n";
 }
 

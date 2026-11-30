@@ -278,13 +278,8 @@ int main()
             if (vgmplay::ui::isPathAllowed(f, cl.allowNetwork)) startup.push_back(f);
             else std::fprintf(stderr, "Pominieto sciezke sieciowa (wymaga --allow-network-paths): %s\n", f.string().c_str());
         }
-        // Katalog od pliku odroznia worker (submitPaths), nie watek UI: jeden plik .vgm/.vgz = odtwarzanie od razu.
-        const auto isVgmExt = [](const std::filesystem::path& p) {
-            std::wstring e = p.extension().wstring();
-            for (wchar_t& c : e) c = static_cast<wchar_t>(std::towlower(c));
-            return e == L".vgm" || e == L".vgz";
-        };
-        if (startup.size() == 1 && isVgmExt(startup[0]))
+        // Katalog od pliku odroznia worker (submitPaths), nie watek UI: jeden obslugiwany plik = odtwarzanie od razu.
+        if (startup.size() == 1 && vgmplay::format::isSupportedExtension(startup[0]))
             controller->openStartupFile(startup[0]);   // jeden plik: dodany do playlisty i odtwarzany
         else if (!startup.empty())
             controller->submitPaths(std::move(startup));   // foldery/wiele plikow: do aktywnej playlisty

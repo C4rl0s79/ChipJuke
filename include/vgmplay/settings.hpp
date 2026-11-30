@@ -102,6 +102,7 @@ struct InputSettings {
 struct SessionSettings {
     std::string trackPath;              // UTF-8, '/' jako separator; pusty = brak
     std::uint64_t positionMs = 0;
+    std::uint16_t trackSubtrack = 0;    // 0-based indeks podsciezki dla formatow wielosciezkowych GME
 };
 
 struct Settings {

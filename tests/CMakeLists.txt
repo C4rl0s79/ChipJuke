@@ -6,7 +6,7 @@ find_package(nlohmann_json CONFIG REQUIRED)
 
 file(GLOB VGMPLAY_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*_test.cpp")
 add_executable(vgmplay_tests ${VGMPLAY_TEST_SOURCES})
-target_link_libraries(vgmplay_tests PRIVATE vgmplay::options doctest::doctest nlohmann_json::nlohmann_json)
+target_link_libraries(vgmplay_tests PRIVATE vgmplay::options doctest::doctest nlohmann_json::nlohmann_json ZLIB::ZLIB)
 foreach(_m IN LISTS VGMPLAY_MODULES)
     target_link_libraries(vgmplay_tests PRIVATE vgmplay::${_m})
 endforeach()

@@ -90,8 +90,8 @@ const char* errorCodeName(ErrorCode c)
 void usage()
 {
     std::fprintf(stderr,
-        "usage: vgmrender in.vgm|in.vgz out.wav [--rate 44100] [--loops N] [--fade MS] [--float]\n"
-        "                                [--max-seconds S] [--core CHIP=FCC ...]\n"
+        "usage: vgmrender in.file out.wav [--rate 44100] [--loops N] [--fade MS] [--subtrack N] [--float]\n"
+        "                                 [--max-seconds S] [--core CHIP=FCC ...]\n"
         "       vgmrender --list-cores\n");
 }
 
@@ -217,6 +217,7 @@ int main(int argc, char** argv)
 {
     std::string in, out;
     std::uint32_t rate = 44100, loops = 2, fadeMs = 1000;
+    std::uint16_t subtrack = 0;
     double maxSeconds = 0;
     bool asFloat = false, gaps = false, gapRows = false;
     double gapThr = 0.002;
@@ -231,6 +232,7 @@ int main(int argc, char** argv)
         else if (a == "--rate") rate = static_cast<std::uint32_t>(std::strtoul(next("--rate"), nullptr, 10));
         else if (a == "--loops") loops = static_cast<std::uint32_t>(std::strtoul(next("--loops"), nullptr, 10));
         else if (a == "--fade") fadeMs = static_cast<std::uint32_t>(std::strtoul(next("--fade"), nullptr, 10));
+        else if (a == "--subtrack") subtrack = static_cast<std::uint16_t>(std::strtoul(next("--subtrack"), nullptr, 10));
         else if (a == "--max-seconds") maxSeconds = std::strtod(next("--max-seconds"), nullptr);
         else if (a == "--float") asFloat = true;
         else if (a == "--gaps") gaps = true;
@@ -264,7 +266,7 @@ int main(int argc, char** argv)
         return 2;
     }
 
-    auto track = loader::loadTrackFromFile(std::filesystem::path(in));
+    auto track = loader::loadTrackFromFile(std::filesystem::path(in), {}, {}, subtrack);
     if (!track.ok()) {
         std::fprintf(stderr, "load failed (%s): %s\n", errorCodeName(track.error().code), track.error().message.c_str());
         return 1;
@@ -275,8 +277,9 @@ int main(int argc, char** argv)
     cfg.sampleRate = rate;
     cfg.loopCount = loops;
     cfg.fadeMs = fadeMs;
+    cfg.subtrack = track.value().subtrack;
     cfg.cores = cores;
-    auto dec = engine::makeVgmDecoder();
+    auto dec = engine::makeDecoder(track.value().formatKind);
     auto info = dec->open(track.value().raw(), cfg);
     if (!info.ok()) { std::fprintf(stderr, "open failed: %s\n", info.error().message.c_str()); return 1; }
     if (auto s = dec->start(); !s.ok()) { std::fprintf(stderr, "start failed: %s\n", s.error().message.c_str()); return 1; }

@@ -110,7 +110,7 @@ bool ChannelScopeBank::syncOne(Stream& s, SampleTime pos)
     try {
         const bool fresh = !s.dec;
         if (fresh) {
-            s.dec = makeVgmDecoder();
+            s.dec = makeDecoder(track_->formatKind);
             auto opened = s.dec->open(track_->raw(), cfg_);
             if (!opened.ok()) return false;
             // Uklad urzadzen musi byc identyczny jak w glownym dekoderze (te same deterministyczne zasady).

@@ -30,7 +30,11 @@ struct ScanOptions {
     std::uint32_t maxDepth = 32;          // 0 = tylko root
     std::uint32_t maxFiles = 100000;      // limit wynikow
     // Rozszerzenia (male litery, z kropka); porownanie bez rozrozniania wielkosci.
-    std::vector<std::string> extensions{".vgm", ".vgz", ".vgm.gz"};
+    std::vector<std::string> extensions{
+        ".vgm", ".vgz", ".vgm.gz",
+        ".nsf", ".nsfe", ".spc", ".gbs", ".hes", ".ay", ".kss", ".sap",
+        ".nsf.gz", ".nsfe.gz", ".spc.gz", ".gbs.gz", ".hes.gz", ".ay.gz", ".kss.gz", ".sap.gz"
+    };
 };
 
 struct FoundFile {
@@ -100,6 +104,11 @@ struct FileStamp {
 };
 [[nodiscard]] Result<FileStamp> statFile(const std::filesystem::path& path);
 
+struct SubtrackMeta {
+    std::string title;
+    std::uint64_t durationMs = 0;
+};
+
 struct TrackMeta {
     std::filesystem::path path;
     FileStamp stamp;
@@ -108,6 +117,9 @@ struct TrackMeta {
     bool hasGd3 = false;
     // Tytuly GD3 (UTF-8; puste = brak). Wybor jezyka (Settings::ui.gd3Language) po stronie UI.
     std::string trackEn, trackJp, gameEn, gameJp, systemEn, systemJp, authorEn, authorJp;
+    // Podsciezki dla plikow wielosciezkowych GME (subtrackCount == 1 dla VGM i SPC).
+    std::uint16_t subtrackCount = 1;
+    std::vector<SubtrackMeta> subtracks;
 };
 
 // Czyta plik przez loader. Bledy loadera przekazywane bez zmian (Cancelled przy cancel).

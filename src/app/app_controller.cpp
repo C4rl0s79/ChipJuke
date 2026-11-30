@@ -133,9 +133,9 @@ bool AppController::start()
 
 // ------------------------------------------------------------------ worker ladowania
 
-void AppController::loadFile(const std::filesystem::path& path) { loadFileEx(path, options_.autoplay); }
+void AppController::loadFile(const std::filesystem::path& path) { loadFileEx(path, options_.autoplay, 0); }
 
-void AppController::loadFileEx(const std::filesystem::path& path, bool autoplay)
+void AppController::loadFileEx(const std::filesystem::path& path, bool autoplay, std::uint16_t subtrack)
 {
     {
         std::lock_guard lock(mutex_);
@@ -143,7 +143,7 @@ void AppController::loadFileEx(const std::filesystem::path& path, bool autoplay)
         currentCancel_ = CancelToken();
         const std::uint64_t id = ++latestId_;
         latestPath_ = path;
-        pending_ = Request{id, path, currentCancel_, autoplay};
+        pending_ = Request{id, path, currentCancel_, autoplay, subtrack};
     }
     cv_.notify_one();
     if (wake_) wake_();
@@ -180,7 +180,7 @@ void AppController::workerLoop()
         done.path = req->path;
         done.autoplay = req->autoplay;
         try {
-            done.result.emplace(loader::loadTrackFromFile(req->path, {}, req->cancel));
+            done.result.emplace(loader::loadTrackFromFile(req->path, {}, req->cancel, req->subtrack));
         } catch (const std::exception& e) {
             done.result.emplace(makeError(ErrorCode::Internal, e.what()));
         } catch (...) {
@@ -211,6 +211,16 @@ AppController::PatternDone AppController::buildPatternJob(const PatternJob& job)
                                                   ui::framesToTicks(ti.introFrames, job.sampleRate),
                                                   ti.loopFrames > 0, job.rowTicks);
             }
+        } else if (job.track && job.track->isGme()) {
+            // Formaty CPU z libgme nie maja strumienia rejestrow VGM: tworzymy lekka os wierszy (0 komorek),
+            // dzieki czemu siatka trackera przewija sie w rytm utworu z oscyloskopami per kanal i '...'.
+            const std::uint32_t rt = job.rowTicks ? job.rowTicks : ui::kDefaultRowTicks;
+            auto p = std::make_shared<chipstate::Pattern>();
+            p->rowTicks = rt;
+            p->rowCount = std::max<std::uint64_t>(1, job.track->stream.totalSamples / rt);
+            if (job.track->header.hasLoop())
+                p->loopStartRow = std::min<std::uint64_t>(job.track->stream.loopStartSample / rt, p->rowCount - 1);
+            out.pattern = std::move(p);
         } else if (job.track) {
             chipstate::PatternOptions opt;
             opt.rowTicks = job.rowTicks;
@@ -288,19 +298,38 @@ void AppController::handleEvent(const engine::EngineEvent& e)
             inflight_.pop_front();
         }
         info_ = loaded->info;
-        if (track_) { // tytul GD3 do listy (zanim worker metadanych zdazy); dlugosc zostaje z workera
+        if (track_) { // tytul GD3 / GME do listy (zanim worker metadanych zdazy); dlugosc zostaje z workera
             const ui::TrackDisplay* old = metaStore_.find(track_->path);
             ui::TrackDisplay d = old ? *old : ui::TrackDisplay{};
-            if (track_->gd3.present) {
+            if (track_->subtrackCount > 1 && track_->gme) {
+                if (d.subtrackCount <= 1) {
+                    d.subtrackCount = track_->gme->trackCount;
+                    d.subtracks.reserve(track_->gme->trackCount);
+                    for (std::uint16_t i = 0; i < track_->gme->trackCount; ++i) {
+                        const auto& st = track_->gme->subtracks[i];
+                        ui::SubtrackDisplay sd;
+                        if (!st.title.empty()) sd.title = st.title;
+                        else if (!track_->gd3.gameEn.empty())
+                            sd.title = track_->gd3.gameEn + " #" + std::to_string(static_cast<unsigned>(i) + 1u);
+                        sd.durationMs = st.hasLength ? st.durationMs : format::kDefaultGmeDurationMs;
+                        d.subtracks.push_back(std::move(sd));
+                    }
+                    d.failed = false;
+                    metaStore_.put(track_->path, d);
+                }
+                if (expandMetaEntries(track_->path, d)) markPlaylistsDirty();
+            } else if (track_->gd3.present) {
                 d.trackEn = track_->gd3.track(format::Gd3Language::En);
                 d.trackJp = track_->gd3.track(format::Gd3Language::Jp);
                 d.failed = false;
                 metaStore_.put(track_->path, std::move(d));
-                syncEntryMeta(track_->path);   // [E3] tytul GD3 trafia tez do wpisow playlist
+                syncEntryMeta(track_->path, 0);   // [E3] tytul GD3 trafia tez do wpisow playlist
             }
         }
-        if (restore_ && track_) { // wznowienie sesji: przewin tylko dla tej samej sciezki
-            if (restore_->positionMs > 0 && ui::pathKey(restore_->path) == ui::pathKey(track_->path)) {
+        if (restore_ && track_) { // wznowienie sesji: przewin tylko dla tej samej sciezki i podsciezki
+            if (restore_->positionMs > 0 &&
+                ui::pathKey(restore_->path) == ui::pathKey(track_->path) &&
+                restore_->subtrack == track_->subtrack) {
                 const std::uint64_t frame = restore_->positionMs * view_.sampleRate / 1000;
                 const std::uint64_t limit = info_->introFrames + info_->loopFrames;
                 if (limit > 0 && frame < limit) send(engine::cmd::Seek{frame});

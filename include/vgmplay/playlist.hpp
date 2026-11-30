@@ -25,6 +25,8 @@ struct Entry {
     std::filesystem::path path;
     std::string title;             // pamiec podreczna tytulu (UTF-8), pusty = nieznany
     std::uint64_t durationMs = 0;  // 0 = nieznana
+    std::uint16_t subtrack = 0;    // 0-based indeks podsciezki (formaty wielosciezkowe GME)
+    bool expandable = false;       // znacznik roboczy (niezapisywany): rozwin podsciezki po odczycie metadanych
 };
 
 struct Playlist {
@@ -39,6 +41,7 @@ struct EntryMetaUpdate {
     std::filesystem::path path;
     std::string title;             // UTF-8; pusty = nie zmieniaj istniejacego tytulu
     std::uint64_t durationMs = 0;
+    std::uint16_t subtrack = 0;
 };
 
 enum class RepeatMode : std::uint8_t { Off = 0, One, All };
@@ -71,8 +74,11 @@ public:
     // klucz->aktualizacja (O(wpisy + aktualizacje)); wielokrotne aktualizacje tej samej sciezki dzialaja
     // jak zastosowane po kolei. Pojedyncza wersja jest cienka nakladka na wsadowa.
     std::size_t updateEntryMeta(const std::filesystem::path& path, std::string_view title,
-                                std::uint64_t durationMs);
+                                std::uint64_t durationMs, std::uint16_t subtrack = 0);
     std::size_t updateEntryMeta(std::span<const EntryMetaUpdate> updates);
+    // Zastepuje wpisy o sciezce `path` z ustawiona flaga `expandable=true` przez pelna liste podsciezek
+    // `expanded` (z zachowaniem i aktualizacja kursora). Zwraca liczbe rozwinietych plikow.
+    std::size_t expandFileEntries(const std::filesystem::path& path, std::span<const Entry> expanded);
 
     // --- kursor ---
     [[nodiscard]] Result<void> setCursor(std::size_t list, std::int64_t index);   // -1 dozwolone
