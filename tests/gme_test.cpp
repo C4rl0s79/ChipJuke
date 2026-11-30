@@ -812,18 +812,27 @@ TEST_CASE("gme/chipstate: dekodowanie nut dla wszystkich odtwarzaczy GME (NSF/NS
         CHECK(c.volume == 0x40);
     }
 
-    // 7. SAP (Atari POKEY Wave 1: AUDF1 = 71, AUDCTL = 0 -> ~439.8 Hz -> A-4 = MIDI 69, inst = 5, vol = 0x40)
+    // 7. SAP (Atari POKEY Wave 1: zapisy w INIT oraz zmiana nuty w PLAYER:
+    //    INIT: AUDF1 = 71 (A-4 = MIDI 69), PLAYER: po 3 wywolaniach zmienia AUDF1 = 35 -> A-5 = MIDI 81)
     SUBCASE("SAP") {
         const std::string hdr = "SAP\r\nAUTHOR \"Atari\"\r\nNAME \"Pokey\"\r\nTYPE B\r\nINIT 1000\r\nPLAYER 1020\r\n\r\n";
         std::vector<std::uint8_t> sap(hdr.begin(), hdr.end());
-        std::vector<std::uint8_t> code(0x28, 0x60); // wypelnione RTS (0x60)
+        std::vector<std::uint8_t> code(0x38, 0x60); // wypelnione RTS (0x60)
         const std::uint8_t sapInit[] = {
             0xA9, 0x00, 0x8D, 0x08, 0xD2, // LDA #$00 : STA $D208 (AUDCTL = 0)
-            0xA9, 0x47, 0x8D, 0x00, 0xD2, // LDA #$47 : STA $D200 (AUDF1 = 71)
+            0xA9, 0x47, 0x8D, 0x00, 0xD2, // LDA #$47 : STA $D200 (AUDF1 = 71 -> A-4)
             0xA9, 0xAF, 0x8D, 0x01, 0xD2, // LDA #$AF : STA $D201 (AUDC1 = pure tone, vol 15)
+            0xA9, 0x03, 0x85, 0x80,       // LDA #$03 : STA $80 (licznik klatek = 3)
+            0x60                          // RTS
+        };
+        const std::uint8_t sapPlay[] = {
+            0xC6, 0x80,                   // DEC $80
+            0xD0, 0x05,                   // BNE +5 (RTS)
+            0xA9, 0x23, 0x8D, 0x00, 0xD2, // LDA #$23 : STA $D200 (AUDF1 = 35 -> A-5 w procedurze PLAYER!)
             0x60                          // RTS
         };
         std::memcpy(code.data(), sapInit, sizeof(sapInit));
+        std::memcpy(code.data() + 0x20, sapPlay, sizeof(sapPlay));
         sap.push_back(0xFF);
         sap.push_back(0xFF);
         pushLe16(sap, 0x1000);
@@ -841,5 +850,14 @@ TEST_CASE("gme/chipstate: dekodowanie nut dla wszystkich odtwarzaczy GME (NSF/NS
         CHECK(c.note == 69);
         CHECK(c.instrument == 5);
         CHECK(c.volume == 0x40);
+        // W kolejnych wierszach po wywolaniu PLAYER (1020) musi pojawic sie nowa nuta A-5 (MIDI 81)
+        bool foundA5 = false;
+        for (std::uint64_t r = 1; r < pat.rowCount; ++r) {
+            if (pat.at(r, 0).note == 81) {
+                foundA5 = true;
+                break;
+            }
+        }
+        CHECK(foundA5);
     }
 }

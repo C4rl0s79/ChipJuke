@@ -157,6 +157,9 @@ protected:
                                                        std::uint32_t flags);
 [[nodiscard]] std::unique_ptr<ChipDecoder> makeAy8910(Host& h, std::size_t first, std::uint32_t clockHz);
 [[nodiscard]] std::unique_ptr<ChipDecoder> makeK051649(Host& h, std::size_t first, std::uint32_t clockHz);
+[[nodiscard]] std::unique_ptr<ChipDecoder> makeGameBoyDmg(Host& h, std::size_t first, std::uint32_t clockHz);
+[[nodiscard]] std::unique_ptr<ChipDecoder> makeHuC6280(Host& h, std::size_t first, std::uint32_t clockHz);
+[[nodiscard]] std::unique_ptr<ChipDecoder> makePokey(Host& h, std::size_t first, std::uint32_t clockHz);
 [[nodiscard]] std::unique_ptr<ChipDecoder> makeYm2612(Host& h, std::size_t first, std::uint32_t clockHz);
 [[nodiscard]] std::unique_ptr<ChipDecoder> makeYm2203(Host& h, std::size_t first, std::uint32_t clockHz);
 // OPNA (YM2608: FM + SSG + rytm + ADPCM-B) i OPNB (YM2610, typeB = YM2610B: FM + SSG + ADPCM-A/B).

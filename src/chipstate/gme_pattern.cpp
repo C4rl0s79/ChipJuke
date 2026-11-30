@@ -162,12 +162,12 @@ VGMPLAY_ROB_FIELD(sapApu2,    Sap_Emu, Sap_Apu,         apu2);
 VGMPLAY_ROB_FIELD(sapInfo,    Sap_Emu, Sap_Emu::info_t, info);
 VGMPLAY_ROB_FIELD(sapControl, Sap_Apu, int,             control);
 
+std::uint8_t sapOscAudf(const Sap_Apu& a, int i) noexcept;
 std::uint8_t sapOscAudc(const Sap_Apu& a, int i) noexcept;
-blip_time_t sapOscPeriod(const Sap_Apu& a, int i) noexcept;
 template <auto M>
 struct SapOscsAcc {
+    friend std::uint8_t sapOscAudf(const Sap_Apu& a, int i) noexcept { return (a.*M)[i].regs[0]; }
     friend std::uint8_t sapOscAudc(const Sap_Apu& a, int i) noexcept { return (a.*M)[i].regs[1]; }
-    friend blip_time_t sapOscPeriod(const Sap_Apu& a, int i) noexcept { return (a.*M)[i].period; }
 };
 template struct SapOscsAcc<&Sap_Apu::oscs>;
 
@@ -288,7 +288,8 @@ private:
 };
 
 // Wspolna logika dekodowania 3 kanalow AY-3-8910 / YM2149F z tablicy 16 rejestrow.
-void sampleAyRegs(Recorder& rec, std::size_t base, const std::uint8_t* r, double ayClock, Tracked (&tr)[3])
+void sampleAyRegs(Recorder& rec, std::size_t base, const std::uint8_t* r, double ayClock, Tracked (&tr)[3],
+                  bool envRetrig = false)
 {
     for (int c = 0; c < 3; ++c) {
         const bool toneOn = !(r[7] & (1u << c));
@@ -309,7 +310,8 @@ void sampleAyRegs(Recorder& rec, std::size_t base, const std::uint8_t* r, double
         }
         const auto inst = static_cast<std::uint8_t>((noiseOn ? 1 : 0) | (env ? 2 : 0) | (toneOn ? 0 : 4));
         const std::uint8_t vol = env ? std::uint8_t{0x40} : scaleVolume(amp, 15);
-        emitState(rec, base + static_cast<std::size_t>(c), tr[c], audible, midi, inst, vol);
+        emitState(rec, base + static_cast<std::size_t>(c), tr[c], audible, midi, inst, vol,
+                  env && envRetrig && audible);
     }
 }
 
@@ -680,6 +682,11 @@ struct SpcSampler {
 // ---------------------------------------------------------------------------------------------
 struct GbsSampler {
     Tracked tr[4];
+    int prevSqEnv[2] = {};
+    int prevSqLen[2] = {};
+    int prevWaveLen = 0;
+    int prevNoiEnv = 0;
+    int prevNoiLen = 0;
     InstrumentBank waveBank;
 
     void sample(Recorder& rec, Gbs_Emu& emu)
@@ -696,8 +703,12 @@ struct GbsSampler {
         Gb_Square* sqs[2] = {&rob::gbSq1(apu), &rob::gbSq2(apu)};
         for (int i = 0; i < 2; ++i) {
             Gb_Square& sq = *sqs[i];
-            const bool retrig = (sq.regs[4] & 0x80) != 0;
+            const bool trigBit = (sq.regs[4] & 0x80) != 0;
             sq.regs[4] &= ~0x80;
+            const bool envJump = ((sq.regs[2] & 8) == 0) && (sq.volume > prevSqEnv[i]);
+            const bool retrig = trigBit || (sq.length > prevSqLen[i]) || envJump;
+            prevSqEnv[i] = sq.volume;
+            prevSqLen[i] = sq.length;
             const int freq = sq.frequency();
             const bool routed = (nr51 & (0x11u << i)) != 0;
             const bool lenOk = !(sq.regs[4] & Gb_Osc::len_enabled_mask) || sq.length > 0;
@@ -713,8 +724,10 @@ struct GbsSampler {
         // 2: Wave
         {
             Gb_Wave& wv = rob::gbWv(apu);
-            const bool retrig = (wv.regs[4] & 0x80) != 0;
+            const bool trigBit = (wv.regs[4] & 0x80) != 0;
             wv.regs[4] &= ~0x80;
+            const bool retrig = trigBit || (wv.length > prevWaveLen);
+            prevWaveLen = wv.length;
             const int freq = wv.frequency();
             const bool routed = (nr51 & 0x44u) != 0;
             const bool dacOn = (wv.regs[0] & 0x80) != 0;
@@ -735,8 +748,12 @@ struct GbsSampler {
         // 3: Noise
         {
             Gb_Noise& noi = rob::gbNoi(apu);
-            const bool retrig = (noi.regs[4] & 0x80) != 0;
+            const bool trigBit = (noi.regs[4] & 0x80) != 0;
             noi.regs[4] &= ~0x80;
+            const bool envJump = ((noi.regs[2] & 8) == 0) && (noi.volume > prevNoiEnv);
+            const bool retrig = trigBit || (noi.length > prevNoiLen) || envJump;
+            prevNoiEnv = noi.volume;
+            prevNoiLen = noi.length;
             const bool routed = (nr51 & 0x88u) != 0;
             const bool lenOk = !(noi.regs[4] & Gb_Osc::len_enabled_mask) || noi.length > 0;
             const bool audible = power && routed && noi.enabled && noi.volume > 0 && lenOk;
@@ -804,12 +821,19 @@ struct AySampler {
     Tracked beeperTr;
     std::vector<blip_sample_t> beepBuf;
 
+    static void clearBeforeStep(Ay_Apu& apu)
+    {
+        rob::ayRegs(apu)[13] = 0xFF;
+    }
+
     void sample(Recorder& rec, Ay_Emu& emu, StepBuffer& stepBuf)
     {
         Ay_Apu& apu = rob::ayApu(emu);
-        const auto& regs = rob::ayRegs(apu);
+        auto& regs = rob::ayRegs(apu);
+        const bool envRetrig = regs[13] != 0xFF;
         const double clock = static_cast<double>(stepBuf.clockRate());
-        sampleAyRegs(rec, 0, regs, clock / 2.0, tr);
+        sampleAyRegs(rec, 0, regs, clock / 2.0, tr, envRetrig);
+        regs[13] = 0xFF;
 
         // Glos 3: Beeper (estymacja czestotliwosci z przejsc przez zero w oknie kroku)
         Blip_Buffer& bb = stepBuf.beeperBuffer();
@@ -875,10 +899,12 @@ struct KssSampler {
         }
 
         if (Ay_Apu* ay = rob::kssMsxPsg(emu)) {
-            const auto& regs = rob::ayRegs(*ay);
+            auto& regs = rob::ayRegs(*ay);
+            const bool envRetrig = regs[13] != 0xFF;
             Tracked ayTr[3] = {tr[0], tr[1], tr[2]};
-            sampleAyRegs(rec, 0, regs, kClock / 2.0, ayTr);
+            sampleAyRegs(rec, 0, regs, kClock / 2.0, ayTr, envRetrig);
             for (int i = 0; i < 3; ++i) tr[i] = ayTr[i];
+            regs[13] = 0xFF;
         }
 
         if (Scc_Apu* scc = rob::kssMsxScc(emu)) {
@@ -910,6 +936,23 @@ struct KssSampler {
 struct SapSampler {
     Tracked tr[8];
 
+    static int computePokeyPeriod(const Sap_Apu& apu, int control, int i) noexcept
+    {
+        static constexpr std::uint8_t kFastBits[4] = {1u << 6, 1u << 4, 1u << 5, 1u << 3};
+        const int divider = (control & 1) ? 114 : 28;
+        const int reload = rob::sapOscAudf(apu, i);
+        int period = (reload + 1) * divider;
+        if (control & kFastBits[i]) {
+            period = reload + 4;
+            if (i & 1) {
+                period = reload * 0x100 + rob::sapOscAudf(apu, i - 1) + 7;
+                if (!(control & kFastBits[i - 1]))
+                    period = (period - 6) * divider;
+            }
+        }
+        return period;
+    }
+
     void sampleChip(Recorder& rec, std::size_t base, const Sap_Apu& apu)
     {
         constexpr double kClock = 1773447.0;
@@ -920,7 +963,7 @@ struct SapSampler {
             const int vol = audc & 0x0F;
             const bool dacMode = (audc & 0x10) != 0;
             const bool pure = (audc & 0xA0) == 0xA0;
-            const int period = rob::sapOscPeriod(apu, i);
+            const int period = computePokeyPeriod(apu, control, i);
             const bool audible = !dacMode && vol > 0 && period > 0 &&
                                  !(pure && period < (1789773 / 2 / 12000));
             int midi = -1;
@@ -934,7 +977,6 @@ struct SapSampler {
             const auto inst = static_cast<std::uint8_t>((audc >> 5) & 7);
             const std::size_t ch = base + static_cast<std::size_t>(i);
             emitState(rec, ch, tr[ch], audible && midi >= 0, midi, inst, scaleVolume(vol, 15));
-            (void)control;
         }
     }
 
