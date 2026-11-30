@@ -318,6 +318,7 @@ private:
     bool settingsDirty_ = false, playlistsDirty_ = false;
     std::chrono::steady_clock::time_point settingsDirtyAt_, playlistsDirtyAt_, lastSessionTick_;
     std::optional<std::filesystem::path> startupFile_;
+    std::optional<std::filesystem::path> pendingDefaultSubtrackPath_;
     std::optional<Restore> restore_;     // przewiniecie po TrackLoaded
     bool restoreActive_ = false;         // sesja jest wznawiana (nie nadpisuj session)
     std::vector<ScanEntry> scans_;

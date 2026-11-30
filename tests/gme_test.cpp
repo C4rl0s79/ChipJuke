@@ -102,11 +102,11 @@ void appendChunk(std::vector<std::uint8_t>& out, const char tag[4], std::span<co
 }
 
 // Syntetyczny, wykonywalny 3-sciezkowy plik NSFE: 6502 ustawia kwadratowy kanal 1 ($4000..$4003, $4015) i wraca RTS.
-std::vector<std::uint8_t> makeSyntheticNsfe(std::uint8_t trackCount = 3)
+std::vector<std::uint8_t> makeSyntheticNsfe(std::uint8_t trackCount = 3, std::uint8_t firstTrack = 0)
 {
     std::vector<std::uint8_t> out{'N', 'S', 'F', 'E'};
 
-    // INFO: load=0x8000, init=0x8000, play=0x8020, speed=0, chip=0, tracks=trackCount, first=0
+    // INFO: load=0x8000, init=0x8000, play=0x8020, speed=0, chip=0, tracks=trackCount, first=firstTrack
     std::vector<std::uint8_t> info;
     pushLe16(info, 0x8000);
     pushLe16(info, 0x8000);
@@ -114,7 +114,7 @@ std::vector<std::uint8_t> makeSyntheticNsfe(std::uint8_t trackCount = 3)
     info.push_back(0); // NTSC
     info.push_back(0); // standard 2A03
     info.push_back(trackCount);
-    info.push_back(0);
+    info.push_back(firstTrack);
     appendChunk(out, "INFO", info);
 
     // auth: Game\0Author\02026\0Tester\0
@@ -232,7 +232,7 @@ TEST_CASE("gme/format: pre-walidacja odrzuca uszkodzone i niebezpieczne naglowki
         CHECK(format::parseGmeHeader(badNsf).error().code == ErrorCode::BadHeader);
     }
 
-    // NSFE: ujemny rozmiar chunku i indeks plst poza track_count
+    // NSFE: ujemny rozmiar chunku, puste/niepodzielne chunki oraz indeks plst poza track_count
     {
         std::vector<std::uint8_t> badNsfe{'N', 'S', 'F', 'E'};
         pushLe32(badNsfe, 0x80000000u);
@@ -246,13 +246,46 @@ TEST_CASE("gme/format: pre-walidacja odrzuca uszkodzone i niebezpieczne naglowki
         appendChunk(nsfePlst, "plst", badIdx);
         appendChunk(nsfePlst, "NEND", {});
         CHECK(format::parseGmeHeader(nsfePlst).error().code == ErrorCode::BadHeader);
+
+        // Pusty plst (sz == 0) oraz niepodzielny przez 4 chunk time (sz == 6) musza byc odrzucone
+        auto nsfeEmptyPlst = makeSyntheticNsfe(2);
+        nsfeEmptyPlst.resize(nsfeEmptyPlst.size() - 8);
+        appendChunk(nsfeEmptyPlst, "plst", {});
+        appendChunk(nsfeEmptyPlst, "NEND", {});
+        CHECK(format::parseGmeHeader(nsfeEmptyPlst).error().code == ErrorCode::BadHeader);
+
+        auto nsfeBadTime = makeSyntheticNsfe(2);
+        nsfeBadTime.resize(nsfeBadTime.size() - 8);
+        const std::uint8_t sixBytes[6] = {1, 2, 3, 4, 5, 6};
+        appendChunk(nsfeBadTime, "time", sixBytes);
+        appendChunk(nsfeBadTime, "NEND", {});
+        CHECK(format::parseGmeHeader(nsfeBadTime).error().code == ErrorCode::BadHeader);
     }
 
-    // SPC: uciety ponizej 0x10100
+    // SPC: uciety ponizej 0x10180 (w tym 0x10100 bez rejestrow S-DSP) oraz binarny ID666 o dlugosci 53 s
     {
-        std::vector<std::uint8_t> shortSpc(0x200, 0);
+        std::vector<std::uint8_t> shortSpc(0x10100, 0);
         std::memcpy(shortSpc.data(), "SNES-SPC700 Sound File Data v0.30", 33);
         CHECK(format::parseGmeHeader(shortSpc).error().code == ErrorCode::Truncated);
+
+        // Binarny ID666 (ZSNES): 53 s = {0x35 ('5'), 0x00, 0x00}, fade = 10000 ms, autor pod 0xB0 = "Koji Kondo"
+        std::vector<std::uint8_t> binSpc(0x10180, 0);
+        std::memcpy(binSpc.data(), "SNES-SPC700 Sound File Data v0.30", 33);
+        binSpc[0x23] = 26;
+        binSpc[0xA9] = 0x35; // 53 s (bajt '5' w ASCII, ale układ binarny!)
+        binSpc[0xAA] = 0x00;
+        binSpc[0xAB] = 0x00;
+        binSpc[0xAC] = 0x10; // 10000 ms LE (0x00002710)
+        binSpc[0xAD] = 0x27;
+        const char binAuthor[] = "Koji Kondo";
+        std::memcpy(&binSpc[0xB0], binAuthor, sizeof(binAuthor) - 1);
+        binSpc[0xD1] = 1; // ZSNES
+        auto binRes = format::parseGmeHeader(binSpc);
+        REQUIRE(binRes.ok());
+        CHECK(binRes.value().subtracks[0].hasLength);
+        CHECK(binRes.value().subtracks[0].durationMs == 53000);
+        CHECK(binRes.value().subtracks[0].fadeMs == 10000);
+        CHECK(binRes.value().tags.authorEn == "Koji Kondo");
     }
 
     // SAP: TYPE B bez wymaganego adresu INIT (ochrona przed skokiem pod -1 w Sap_Emu)
@@ -448,5 +481,54 @@ TEST_CASE("gme/playlist i controller: rozwijanie podsciezek, JSON/M3U/MetaCache 
             return ctrl.view().hasTrack() && ctrl.view().track->subtrack == 1;
         }));
         CHECK(ctrl.view().track->gd3.trackEn == "Stage 2");
+
+        // Ponowne dodanie pojedynczego (juz zkeszowanego) pliku wielosciezkowego zglasza 1 plik, nie 3
+        ctrl.submitPaths({nsfeFile});
+        REQUIRE(pumpUntil(ctrl, [&] { return ctrl.playlists().playlist(0).entries.size() == 6; }));
+        REQUIRE(ctrl.view().notice.has_value());
+        CHECK(ctrl.view().notice->text.find("1") != std::string::npos);
+        CHECK(ctrl.view().notice->text.find("3") == std::string::npos);
+    }
+
+    // expandFileEntries klamruje durationMs > 24 h (idempotencja saveJson -> loadJson)
+    {
+        playlist::PlaylistModel pm;
+        REQUIRE(pm.addPlaylist("Clamp").ok());
+        playlist::Entry unexp{nsfeFile, "", 0, 0, true};
+        REQUIRE(pm.insert(0, 0, std::span<const playlist::Entry>(&unexp, 1)).ok());
+        const playlist::Entry big[] = {
+            {nsfeFile, "Over24h\tTitle", 100'000'000ull, 0, false},
+            {nsfeFile, "Second", 1500ull, 1, false},
+        };
+        CHECK(pm.expandFileEntries(nsfeFile, big) == 1);
+        REQUIRE(pm.playlist(0).entries.size() == 2);
+        CHECK(pm.playlist(0).entries[0].durationMs == 86'400'000ull);
+        CHECK(pm.playlist(0).entries[0].title == "Over24h Title");
+        const std::string saved = playlist::saveJson(pm);
+        auto loaded = playlist::loadJson(saved);
+        REQUIRE(loaded.ok());
+        CHECK(playlist::saveJson(loaded.value()) == saved);
+    }
+
+    // openStartupFile honoruje defaultSubtrack z naglowka (first_track = 2 -> Stage 3) i ustawia na nim kursor
+    {
+        const fs::path defFile = td.path / L"default_sub.nsfe";
+        writeBytes(defFile, makeSyntheticNsfe(3, 2));
+
+        app::ControllerOptions opt;
+        opt.nullAudio = true;
+        opt.autoplay = true;
+        app::AppController ctrl(opt);
+        REQUIRE(ctrl.start());
+
+        ctrl.openStartupFile(defFile);
+        REQUIRE(pumpUntil(ctrl, [&] {
+            return ctrl.playlists().playlistCount() > 0 &&
+                   ctrl.playlists().playlist(0).entries.size() == 3 &&
+                   ctrl.view().hasTrack() &&
+                   ctrl.view().track->subtrack == 2;
+        }));
+        CHECK(ctrl.view().track->gd3.trackEn == "Stage 3");
+        CHECK(ctrl.playlists().playlist(0).cursor == 2);
     }
 }

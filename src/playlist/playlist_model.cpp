@@ -312,6 +312,15 @@ std::size_t PlaylistModel::expandFileEntries(const std::filesystem::path& path, 
     const std::wstring target = fsutil::foldPathKey(path.lexically_normal().native());
     std::size_t expandedFiles = 0;
     try {
+        std::vector<Entry> sanitized;
+        sanitized.reserve(expanded.size());
+        for (const Entry& src : expanded) {
+            Entry clean = src;
+            clean.title = fsutil::sanitizeTitle(clean.title);
+            clean.durationMs = fsutil::clampDurationMs(clean.durationMs);
+            clean.expandable = false;
+            sanitized.push_back(std::move(clean));
+        }
         for (Playlist& p : lists_) {
             for (std::size_t i = 0; i < p.entries.size();) {
                 Entry& cur = p.entries[i];
@@ -319,22 +328,20 @@ std::size_t PlaylistModel::expandFileEntries(const std::filesystem::path& path, 
                     ++i;
                     continue;
                 }
-                const std::size_t extra = expanded.size() - 1;
+                const std::size_t extra = sanitized.size() - 1;
                 if (p.entries.size() + extra > kMaxEntriesPerList) {
                     cur.expandable = false;
                     ++i;
                     continue;
                 }
-                cur = expanded[0];
-                cur.expandable = false;
+                cur = sanitized[0];
                 if (extra > 0) {
                     p.entries.insert(p.entries.begin() + static_cast<std::ptrdiff_t>(i + 1),
-                                     expanded.begin() + 1, expanded.end());
-                    for (std::size_t k = 1; k <= extra; ++k) p.entries[i + k].expandable = false;
+                                     sanitized.begin() + 1, sanitized.end());
                     if (p.cursor > static_cast<std::int64_t>(i)) p.cursor += static_cast<std::int64_t>(extra);
                 }
                 ++expandedFiles;
-                i += expanded.size();
+                i += sanitized.size();
             }
         }
     } catch (const std::bad_alloc&) {

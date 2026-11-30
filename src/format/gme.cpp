@@ -219,7 +219,8 @@ Result<GmeHeaderInfo> parseNsfe(std::span<const std::uint8_t> f, const Limits& l
             out.defaultSubtrack = first < actualTracks ? first : 0u;
             phase = 1;
         } else if (std::memcmp(tag, "BANK", 4) == 0) {
-            if (sz > 8) return makeError(ErrorCode::BadHeader, "NSFE BANK chunk larger than 8 bytes", pos);
+            if (sz == 0 || sz > 8)
+                return makeError(ErrorCode::BadHeader, "NSFE BANK chunk must be 1..8 bytes", pos);
         } else if (std::memcmp(tag, "DATA", 4) == 0) {
             if (phase != 1) return makeError(ErrorCode::BadHeader, "NSFE DATA chunk before INFO or duplicated", pos);
             if (sz == 0) return makeError(ErrorCode::BadDataBlock, "NSFE DATA chunk is empty", pos);
@@ -228,14 +229,18 @@ Result<GmeHeaderInfo> parseNsfe(std::span<const std::uint8_t> f, const Limits& l
             if (phase != 2) return makeError(ErrorCode::BadHeader, "NSFE NEND chunk before DATA", pos);
             phase = 3;
         } else if (std::memcmp(tag, "auth", 4) == 0) {
+            if (sz == 0) return makeError(ErrorCode::BadHeader, "empty NSFE auth chunk", pos);
             const auto s = splitNullStrings(body);
             if (s.size() > 0) assignField(out.tags.gameEn, out.tags, s[0], limits.maxTagFieldBytes);
             if (s.size() > 1) assignField(out.tags.authorEn, out.tags, s[1], limits.maxTagFieldBytes);
             if (s.size() > 2) assignField(out.tags.releaseDate, out.tags, s[2], limits.maxTagFieldBytes);
             if (s.size() > 3) assignField(out.tags.converter, out.tags, s[3], limits.maxTagFieldBytes);
         } else if (std::memcmp(tag, "tlbl", 4) == 0) {
+            if (sz == 0) return makeError(ErrorCode::BadHeader, "empty NSFE tlbl chunk", pos);
             labels = splitNullStrings(body);
         } else if (std::memcmp(tag, "time", 4) == 0) {
+            if (sz == 0 || (sz % 4u) != 0)
+                return makeError(ErrorCode::BadHeader, "NSFE time chunk size must be a positive multiple of 4", pos);
             const std::size_t cnt = body.size() / 4;
             times.resize(cnt);
             for (std::size_t i = 0; i < cnt; ++i)
@@ -246,6 +251,7 @@ Result<GmeHeaderInfo> parseNsfe(std::span<const std::uint8_t> f, const Limits& l
             for (std::size_t i = 0; i < cnt; ++i)
                 fades[i] = static_cast<std::int32_t>(detail::rd32(&body[i * 4]));
         } else if (std::memcmp(tag, "plst", 4) == 0) {
+            if (sz == 0) return makeError(ErrorCode::BadHeader, "empty NSFE plst chunk", pos);
             playlist.assign(body.begin(), body.end());
         } else if (std::memcmp(tag, "text", 4) == 0) {
             const auto s = splitNullStrings(body);
@@ -259,11 +265,11 @@ Result<GmeHeaderInfo> parseNsfe(std::span<const std::uint8_t> f, const Limits& l
     }
 
     if (!playlist.empty()) {
-        if (playlist.size() > kMaxGmeSubtracks) playlist.resize(kMaxGmeSubtracks);
         for (std::uint8_t idx : playlist) {
             if (idx >= actualTracks)
                 return makeError(ErrorCode::BadHeader, "NSFE plst entry exceeds track_count");
         }
+        if (playlist.size() > kMaxGmeSubtracks) playlist.resize(kMaxGmeSubtracks);
         out.trackCount = static_cast<std::uint16_t>(playlist.size());
         out.defaultSubtrack = 0;
     } else {
@@ -308,10 +314,51 @@ std::uint64_t parseAsciiUint(std::span<const std::uint8_t> s) noexcept
     return any ? v : 0;
 }
 
+// Odroznia tekstowy i binarny wariant tagu ID666 w naglowku SPC (0x9E..0xD2).
+// W wariancie binarnym (np. ZSNES): 0x9E..0xA1 to 32-bitowa data, 0xA9..0xAB to 24-bitowa dlugosc LE (s),
+// 0xAC..0xAF to 32-bitowy fade LE (ms), 0xB0..0xCF to autor (32 B), 0xD1 to id emulatora (0..9), 0xD2 == 0.
+// W wariancie tekstowym: 0x9E..0xA8 to data ASCII, 0xA9..0xAB (3 B) i 0xAC..0xB0 (5 B) to cyfry ASCII/spacje/zera,
+// 0xB1..0xD0 to autor (32 B), a 0xD2 to znak ASCII id emulatora ('0'..'9').
+bool isSpcTextId666(std::span<const std::uint8_t> f) noexcept
+{
+    auto isDigitOrPad = [](std::uint8_t c) noexcept {
+        return c == 0 || c == ' ' || (c >= '0' && c <= '9');
+    };
+    // W wariancie tekstowym caly obszar 0xA9..0xB0 (czas + 5-znakowy fade; 0xB0 to 1. znak autora w binarnym!)
+    // musi skladac sie wylacznie z cyfr ASCII, spacji lub zer.
+    for (std::size_t k = 0xA9; k <= 0xB0; ++k) {
+        if (!isDigitOrPad(f[k])) return false;
+    }
+    // Pole daty 0x9E..0xA8 w wariancie tekstowym nie moze zawierac bajtow sterujacych ani >= 0x7F.
+    bool hasDateText = false;
+    for (std::size_t k = 0x9E; k <= 0xA8; ++k) {
+        const std::uint8_t c = f[k];
+        if (c != 0 && (c < 0x20 || c >= 0x7F)) return false;
+        if (c == '/' || c == '-' || c == '.') hasDateText = true;
+    }
+    // Binarny id emulatora pod 0xD1 (np. 1 = ZSNES, 2 = Snes9x) przy 0xD2 == 0 bez cyfr fade wskazuje format binarny.
+    bool hasFadeDigit = false;
+    for (std::size_t k = 0xAC; k <= 0xB0; ++k) {
+        if (f[k] >= '0' && f[k] <= '9') { hasFadeDigit = true; break; }
+    }
+    if (!hasFadeDigit && f[0xD1] >= 1 && f[0xD1] <= 9 && f[0xD2] == 0) return false;
+
+    // Niejednoznacznosc dla dlugosci binarnych 32 s ({0x20,0,0}) oraz 48..57 s ({'0'..'9',0,0}):
+    // pojedynczy znak w 0xA9 przy zerach w 0xAA..0xAB uznajemy za tekst TYLKO wtedy, gdy w naglowku widac
+    // inne cechy ukladu tekstowego (cyfry fade, tekstowa data, autor od 0xB1 po NUL w 0xB0 lub ASCII w 0xD2).
+    if (f[0xAA] == 0 && f[0xAB] == 0 && f[0xA9] != 0) {
+        const bool authorAtB1 = (f[0xB0] == 0 && f[0xB1] > ' ');
+        const bool emuAscii = (f[0xD2] >= '0' && f[0xD2] <= '9');
+        if (!hasFadeDigit && !hasDateText && !authorAtB1 && !emuAscii) return false;
+    }
+    return true;
+}
+
 // ---- SPC ----
 Result<GmeHeaderInfo> parseSpc(std::span<const std::uint8_t> f, const Limits& limits)
 {
-    if (f.size() < 0x10100) return makeError(ErrorCode::Truncated, "SPC file shorter than 0x10100 bytes", f.size());
+    // Snes_Spc::spc_min_file_size w libgme wynosi 0x10180 (0x100 naglowek + 64 KiB RAM + 128 B rejestrow S-DSP).
+    if (f.size() < 0x10180) return makeError(ErrorCode::Truncated, "SPC file shorter than 0x10180 bytes", f.size());
     GmeHeaderInfo out;
     out.format = TrackFormat::Spc;
     out.trackCount = 1;
@@ -326,13 +373,7 @@ Result<GmeHeaderInfo> parseSpc(std::span<const std::uint8_t> f, const Limits& li
         assignField(out.tags.converter, out.tags, f.subspan(0x6E, 16), limits.maxTagFieldBytes);
         assignField(out.tags.notes, out.tags, f.subspan(0x7E, 32), limits.maxTagFieldBytes);
 
-        // Detekcja wariantu tekstowego vs binarnego ID666: jesli 0xA9..0xAB to cyfry ASCII lub zera/spacje
-        // i 0xD2 zaczyna sie od znaku drukowalnego >= ' ', traktujemy jako wariant tekstowy.
-        bool textFmt = true;
-        for (std::size_t k = 0xA9; k < 0xAC; ++k) {
-            const std::uint8_t c = f[k];
-            if (c != 0 && c != ' ' && (c < '0' || c > '9')) { textFmt = false; break; }
-        }
+        const bool textFmt = isSpcTextId666(f);
         std::uint64_t sec = 0;
         std::uint32_t fade = 0;
         if (textFmt) {

@@ -89,6 +89,7 @@ Result<TrackMeta> readTrackMeta(const fs::path& path, const CancelToken& cancel,
         m.authorEn = t.gd3.authorEn; m.authorJp = t.gd3.authorJp;
         m.subtrackCount = t.subtrackCount;
         if (t.isGme() && t.gme && t.gme->trackCount > 1) {
+            m.defaultSubtrack = t.gme->defaultSubtrack < t.gme->trackCount ? t.gme->defaultSubtrack : 0;
             m.subtracks.reserve(t.gme->trackCount);
             for (std::uint16_t i = 0; i < t.gme->trackCount; ++i) {
                 const format::GmeSubtrackInfo& st = t.gme->subtracks[i];
@@ -163,6 +164,8 @@ std::string MetaCache::toJson() const
         putStr(o, "authorEn", m.authorEn); putStr(o, "authorJp", m.authorJp);
         if (m.subtrackCount > 1) {
             o["subtrackCount"] = m.subtrackCount;
+            if (m.defaultSubtrack > 0 && m.defaultSubtrack < m.subtrackCount)
+                o["defaultSubtrack"] = m.defaultSubtrack;
             json subs = json::array();
             for (const SubtrackMeta& sm : m.subtracks) {
                 json so = json::object();
@@ -221,6 +224,10 @@ Result<MetaCache> MetaCache::fromJson(std::string_view text, bool allowNetworkPa
                 const std::uint64_t n = sc->get<std::uint64_t>();
                 if (n >= 2 && n <= format::kMaxGmeSubtracks) {
                     m.subtrackCount = static_cast<std::uint16_t>(n);
+                    if (auto ds = o.find("defaultSubtrack"); ds != o.end() && ds->is_number_unsigned()) {
+                        const std::uint64_t dv = ds->get<std::uint64_t>();
+                        if (dv < m.subtrackCount) m.defaultSubtrack = static_cast<std::uint16_t>(dv);
+                    }
                     if (auto sa = o.find("subtracks"); sa != o.end() && sa->is_array()) {
                         m.subtracks.reserve((std::min<std::size_t>)(sa->size(), m.subtrackCount));
                         for (const json& so : *sa) {

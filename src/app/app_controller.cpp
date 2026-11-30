@@ -133,10 +133,14 @@ bool AppController::start()
 
 // ------------------------------------------------------------------ worker ladowania
 
-void AppController::loadFile(const std::filesystem::path& path) { loadFileEx(path, options_.autoplay, 0); }
+void AppController::loadFile(const std::filesystem::path& path)
+{
+    loadFileEx(path, options_.autoplay, loader::kDefaultSubtrack);
+}
 
 void AppController::loadFileEx(const std::filesystem::path& path, bool autoplay, std::uint16_t subtrack)
 {
+    if (subtrack != loader::kDefaultSubtrack) pendingDefaultSubtrackPath_.reset();
     {
         std::lock_guard lock(mutex_);
         currentCancel_.requestCancel(); // poprzednie zadanie (jesli trwa) nie jest juz potrzebne
@@ -276,6 +280,7 @@ void AppController::handleDone(Done& d)
     }
     if (!d.result->ok()) {
         if (d.result->error().code == ErrorCode::Cancelled) return;
+        pendingDefaultSubtrackPath_.reset();
         error_ = d.result->error();
         errorFile_ = fileNameUtf8(d.path);
         restore_.reset();
@@ -304,26 +309,37 @@ void AppController::handleEvent(const engine::EngineEvent& e)
             if (track_->subtrackCount > 1 && track_->gme) {
                 if (d.subtrackCount <= 1) {
                     d.subtrackCount = track_->gme->trackCount;
+                    d.defaultSubtrack = track_->gme->defaultSubtrack < track_->gme->trackCount
+                                            ? track_->gme->defaultSubtrack
+                                            : 0;
                     d.subtracks.reserve(track_->gme->trackCount);
+                    constexpr std::uint64_t kMaxDurMs = 24ull * 3600ull * 1000ull;
                     for (std::uint16_t i = 0; i < track_->gme->trackCount; ++i) {
                         const auto& st = track_->gme->subtracks[i];
                         ui::SubtrackDisplay sd;
                         if (!st.title.empty()) sd.title = st.title;
                         else if (!track_->gd3.gameEn.empty())
                             sd.title = track_->gd3.gameEn + " #" + std::to_string(static_cast<unsigned>(i) + 1u);
-                        sd.durationMs = st.hasLength ? st.durationMs : format::kDefaultGmeDurationMs;
+                        const std::uint64_t rawMs = st.hasLength ? st.durationMs : format::kDefaultGmeDurationMs;
+                        sd.durationMs = std::min<std::uint64_t>(rawMs, kMaxDurMs);
                         d.subtracks.push_back(std::move(sd));
                     }
                     d.failed = false;
                     metaStore_.put(track_->path, d);
                 }
                 if (expandMetaEntries(track_->path, d)) markPlaylistsDirty();
-            } else if (track_->gd3.present) {
-                d.trackEn = track_->gd3.track(format::Gd3Language::En);
-                d.trackJp = track_->gd3.track(format::Gd3Language::Jp);
-                d.failed = false;
-                metaStore_.put(track_->path, std::move(d));
-                syncEntryMeta(track_->path, 0);   // [E3] tytul GD3 trafia tez do wpisow playlist
+            } else {
+                if (pendingDefaultSubtrackPath_ &&
+                    ui::pathKey(*pendingDefaultSubtrackPath_) == ui::pathKey(track_->path)) {
+                    pendingDefaultSubtrackPath_.reset();
+                }
+                if (track_->gd3.present) {
+                    d.trackEn = track_->gd3.track(format::Gd3Language::En);
+                    d.trackJp = track_->gd3.track(format::Gd3Language::Jp);
+                    d.failed = false;
+                    metaStore_.put(track_->path, std::move(d));
+                    syncEntryMeta(track_->path, 0);   // [E3] tytul GD3 trafia tez do wpisow playlist
+                }
             }
         }
         if (restore_ && track_) { // wznowienie sesji: przewin tylko dla tej samej sciezki i podsciezki

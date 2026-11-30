@@ -59,11 +59,11 @@ void showOpenFileDialog(SDL_Window* window, AppController& controller)
     static Target target;
     target = {&controller, Kind::Files};
     static const SDL_DialogFileFilter filters[] = {
-        {"Chiptune (*.vgm, *.vgz, *.nsf, *.nsfe, *.spc, *.gbs, *.hes, *.ay, *.kss, *.sap)",
-         "vgm;vgz;nsf;nsfe;spc;gbs;hes;ay;kss;sap"},
-        {"VGM (*.vgm, *.vgz)", "vgm;vgz"},
-        {"Game Music Emu (*.nsf, *.nsfe, *.spc, *.gbs, *.hes, *.ay, *.kss, *.sap)",
-         "nsf;nsfe;spc;gbs;hes;ay;kss;sap"},
+        {"Chiptune (*.vgm, *.vgz, *.nsf, *.nsfe, *.spc, *.gbs, *.hes, *.ay, *.kss, *.sap, *.gz)",
+         "vgm;vgz;vgm.gz;nsf;nsfe;spc;gbs;hes;ay;kss;sap;nsf.gz;nsfe.gz;spc.gz;gbs.gz;hes.gz;ay.gz;kss.gz;sap.gz"},
+        {"VGM (*.vgm, *.vgz, *.vgm.gz)", "vgm;vgz;vgm.gz"},
+        {"Game Music Emu (*.nsf, *.nsfe, *.spc, *.gbs, *.hes, *.ay, *.kss, *.sap, *.gz)",
+         "nsf;nsfe;spc;gbs;hes;ay;kss;sap;nsf.gz;nsfe.gz;spc.gz;gbs.gz;hes.gz;ay.gz;kss.gz;sap.gz"},
         {"All files", "*"},
     };
     SDL_ShowOpenFileDialog(onSelected, &target, window, filters,

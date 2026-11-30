@@ -303,21 +303,51 @@ void AppController::handlePlaylistsLoaded(Result<playlist::PlaylistModel>& r)
 void AppController::addAndPlay(const fs::path& path)
 {
     const std::size_t list = model_.activeIndex();
+    const ui::TrackDisplay* known = metaStore_.find(path);
+    const std::uint16_t wantSub = (known && known->subtrackCount > 1 && known->defaultSubtrack < known->subtrackCount)
+                                      ? known->defaultSubtrack
+                                      : 0u;
     const auto& entries = model_.playlist(list).entries;
     std::size_t idx = entries.size();
-    for (std::size_t i = 0; i < entries.size(); ++i)
-        if (ui::pathKey(entries[i].path) == ui::pathKey(path) && entries[i].subtrack == 0) { idx = i; break; }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (ui::pathKey(entries[i].path) == ui::pathKey(path) && entries[i].subtrack == wantSub) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx == entries.size() && wantSub != 0) {
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            if (ui::pathKey(entries[i].path) == ui::pathKey(path)) {
+                idx = i;
+                break;
+            }
+        }
+    }
+    bool awaitingDefault = false;
     if (idx == entries.size()) {
         playlist::Entry e;
         e.path = path;
         e.expandable = true;
         std::size_t first = 0;
-        if (addEntries(list, {e}, false, &first) == 0) { loadFileEx(path, true, 0); return; }
-        idx = first;
+        if (addEntries(list, {e}, false, &first) == 0) {
+            loadFileEx(path, true, loader::kDefaultSubtrack);
+            return;
+        }
+        if (known && known->subtrackCount > 1 && first + wantSub < model_.playlist(list).entries.size()) {
+            idx = first + wantSub;
+        } else {
+            idx = first;
+            awaitingDefault = (known == nullptr);
+        }
     }
     (void)model_.setCursor(list, static_cast<std::int64_t>(idx));
     markPlaylistsDirty();
-    loadFileEx(path, true, model_.playlist(list).entries[idx].subtrack);
+    if (awaitingDefault) {
+        pendingDefaultSubtrackPath_ = path;
+        loadFileEx(path, true, loader::kDefaultSubtrack);
+    } else {
+        loadFileEx(path, true, model_.playlist(list).entries[idx].subtrack);
+    }
 }
 
 void AppController::restoreSession()
@@ -386,6 +416,7 @@ std::size_t AppController::addEntries(std::size_t list, std::vector<playlist::En
                                       std::size_t* firstIndex)
 {
     if (entries.empty() || list >= model_.playlistCount()) return 0;
+    const std::size_t addedFiles = entries.size();
     const std::size_t beforeSize = model_.playlist(list).entries.size();
     auto r = model_.insert(list, beforeSize, entries);
     if (!r.ok()) {
@@ -405,7 +436,7 @@ std::size_t AppController::addEntries(std::size_t list, std::vector<playlist::En
         (void)model_.setCursor(list, static_cast<std::int64_t>(beforeSize));
         loadCursor(options_.autoplay);
     }
-    return model_.playlist(list).entries.size() - beforeSize;
+    return addedFiles;
 }
 
 void AppController::queueMetaFor(const std::vector<playlist::Entry>& entries)
@@ -567,6 +598,7 @@ void AppController::handleIo()
             }
             d.durationMs = m.meta->durationMs;
             d.subtrackCount = m.meta->subtrackCount;
+            d.defaultSubtrack = m.meta->defaultSubtrack;
             d.subtracks.clear();
             if (m.meta->subtrackCount > 1) {
                 d.subtracks.reserve(m.meta->subtracks.size());
@@ -711,6 +743,18 @@ void AppController::syncEntryMeta(const std::filesystem::path& path, std::uint16
 bool AppController::expandMetaEntries(const std::filesystem::path& path, const ui::TrackDisplay& d)
 {
     if (d.subtrackCount <= 1) return false;
+    const std::size_t activeList = model_.activeIndex();
+    bool adjustDefaultCursor = false;
+    if (pendingDefaultSubtrackPath_ && ui::pathKey(*pendingDefaultSubtrackPath_) == ui::pathKey(path)) {
+        if (activeList < model_.playlistCount()) {
+            const auto& pl = model_.playlist(activeList);
+            if (pl.cursor >= 0 && static_cast<std::size_t>(pl.cursor) < pl.entries.size()) {
+                const auto& ce = pl.entries[static_cast<std::size_t>(pl.cursor)];
+                if (ce.expandable && ui::pathKey(ce.path) == ui::pathKey(path)) adjustDefaultCursor = true;
+            }
+        }
+        pendingDefaultSubtrackPath_.reset();
+    }
     std::vector<playlist::Entry> expanded;
     expanded.reserve(d.subtrackCount);
     for (std::uint16_t i = 0; i < d.subtrackCount; ++i) {
@@ -723,7 +767,18 @@ bool AppController::expandMetaEntries(const std::filesystem::path& path, const u
         }
         expanded.push_back(std::move(e));
     }
-    return model_.expandFileEntries(path, expanded) > 0;
+    const bool expandedAny = model_.expandFileEntries(path, expanded) > 0;
+    if (expandedAny && adjustDefaultCursor && d.defaultSubtrack > 0 && d.defaultSubtrack < d.subtrackCount &&
+        activeList < model_.playlistCount()) {
+        const auto& pl = model_.playlist(activeList);
+        const std::int64_t targetIdx = pl.cursor + static_cast<std::int64_t>(d.defaultSubtrack);
+        if (pl.cursor >= 0 && targetIdx >= 0 && static_cast<std::size_t>(targetIdx) < pl.entries.size()) {
+            const auto& te = pl.entries[static_cast<std::size_t>(targetIdx)];
+            if (ui::pathKey(te.path) == ui::pathKey(path) && te.subtrack == d.defaultSubtrack)
+                (void)model_.setCursor(activeList, targetIdx);
+        }
+    }
+    return expandedAny;
 }
 
 void AppController::refreshAudioDevices()

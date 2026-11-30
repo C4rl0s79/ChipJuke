@@ -92,6 +92,7 @@ void usage()
     std::fprintf(stderr,
         "usage: vgmrender in.file out.wav [--rate 44100] [--loops N] [--fade MS] [--subtrack N] [--float]\n"
         "                                 [--max-seconds S] [--core CHIP=FCC ...]\n"
+        "       vgmrender in.vgm --gaps [--gap-thr RMS] [--gap-rows]\n"
         "       vgmrender --list-cores\n");
 }
 
@@ -101,6 +102,12 @@ int measureGaps(const std::string& in, double thr, bool listRows)
     auto track = loader::loadTrackFromFile(std::filesystem::path(in));
     if (!track.ok()) { std::fprintf(stderr, "load failed: %s\n", track.error().message.c_str()); return 1; }
     auto tp = std::make_shared<const loader::LoadedTrack>(std::move(track).value());
+    if (!tp->isVgm()) {
+        std::fprintf(stderr, "--gaps is only supported for VGM/VGZ tracks (input format: %.*s)\n",
+                     static_cast<int>(format::trackFormatName(tp->formatKind).size()),
+                     format::trackFormatName(tp->formatKind).data());
+        return 2;
+    }
     auto pat = chipstate::buildPattern(tp->raw(), tp->header, tp->stream);
     if (!pat.ok()) { std::fprintf(stderr, "buildPattern failed: %s\n", pat.error().message.c_str()); return 1; }
     const chipstate::Pattern& P = pat.value();

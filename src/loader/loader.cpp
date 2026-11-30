@@ -77,6 +77,8 @@ Result<LoadedTrack> loadImpl(std::span<const std::uint8_t> input, ByteBuffer* ow
         if (!gh) return gh.error();
         if (cancel.isCancelled()) return cancelled();
         format::GmeHeaderInfo ginfo = std::move(gh).value();
+        if (subtrack == kDefaultSubtrack)
+            subtrack = ginfo.defaultSubtrack < ginfo.trackCount ? ginfo.defaultSubtrack : 0;
         if (subtrack >= ginfo.trackCount)
             return makeError(ErrorCode::InvalidArgument, "subtrack index out of range");
 
@@ -115,6 +117,7 @@ Result<LoadedTrack> loadImpl(std::span<const std::uint8_t> input, ByteBuffer* ow
         return track;
     }
 
+    if (subtrack == kDefaultSubtrack) subtrack = 0;
     if (subtrack != 0)
         return makeError(ErrorCode::InvalidArgument, "VGM tracks do not have subtracks");
 

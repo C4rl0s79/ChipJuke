@@ -53,9 +53,13 @@ struct LoadedTrack {
     }
 };
 
+// Specjalna wartosc `subtrack` oznaczajaca domyslna podsciezke z naglowka kontenera GME
+// (np. `first_track - 1` w NSF/GBS, `first_track` w HES/AY, `DEFSONG` w SAP; dla VGM/SPC = 0).
+inline constexpr std::uint16_t kDefaultSubtrack = 0xFFFFu;
+
 // Wczytuje plik, rozpakowuje gzip, waliduje (VGM albo kontener GME) i dopelnia bufor.
 // Kolejnosc kontroli i kody bledow: ADR 0002 pkt 8. Niekrytyczny blad GD3 = ostrzezenie.
-// `subtrack` wybiera 0-based podsciezke w plikach wielosciezkowych GME (dla VGM musi wynosic 0).
+// `subtrack` wybiera 0-based podsciezke w plikach wielosciezkowych GME (lub kDefaultSubtrack; dla VGM musi wynosic 0 lub kDefaultSubtrack).
 // cancel sprawdzany miedzy etapami (Cancelled).
 [[nodiscard]] Result<LoadedTrack> loadTrackFromFile(const std::filesystem::path& path,
                                                     const format::Limits& limits = {},

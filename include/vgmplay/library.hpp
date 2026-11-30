@@ -119,6 +119,7 @@ struct TrackMeta {
     std::string trackEn, trackJp, gameEn, gameJp, systemEn, systemJp, authorEn, authorJp;
     // Podsciezki dla plikow wielosciezkowych GME (subtrackCount == 1 dla VGM i SPC).
     std::uint16_t subtrackCount = 1;
+    std::uint16_t defaultSubtrack = 0; // 0-based domyslna podsciezka z naglowka pliku GME
     std::vector<SubtrackMeta> subtracks;
 };
 

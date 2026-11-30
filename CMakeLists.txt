@@ -283,6 +283,18 @@ set(GME_YM2612_EMU "Nuked" CACHE STRING "libgme (ustawione przez vgmplay)" FORCE
 
 add_subdirectory(external/game-music-emu EXCLUDE_FROM_ALL)
 
+# Pod clang-cl (MSVC=TRUE oraz CMAKE_CXX_COMPILER_ID="Clang", np. preset clang-cl-asan-fuzz)
+# CMakeLists submodulu game-music-emu dopisuje flagi sterownika GNU (-fno-rtti, -fno-exceptions, -fwrapv).
+# Zastepujemy -fwrapv na gme_static odpowiednikami clang-cl bez modyfikowania zrodel submodulu.
+if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND TARGET gme_static)
+    get_target_property(_vgmplay_gme_opts gme_static COMPILE_OPTIONS)
+    if(_vgmplay_gme_opts)
+        list(REMOVE_ITEM _vgmplay_gme_opts "-fwrapv")
+        set_target_properties(gme_static PROPERTIES COMPILE_OPTIONS "${_vgmplay_gme_opts}")
+    endif()
+    target_compile_options(gme_static PRIVATE /GR- /EHs-c- /clang:-fwrapv -Wno-unknown-argument)
+endif()
+
 # ---------------------------------------------------------------------------
 # Moduly vgmplay. Kazdy ma wlasny CMakeLists.txt i cel vgmplay_<modul>
 # (alias vgmplay::<modul>). Zaleznosci miedzy modulami deklaruje sam modul.
