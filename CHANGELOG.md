@@ -3,6 +3,33 @@
 Format: [Keep a Changelog](https://keepachangelog.com/). Versioning: [Semantic Versioning](https://semver.org/).
 Pre-release suffixes (`-rc1`) are stored in `VGMPLAY_VERSION_SUFFIX` in `CMakeLists.txt`.
 
+## [1.0.0] - 2026-11-30
+
+### Added
+- **Game_Music_Emu (`libgme`) support** for 8 console and computer music formats:
+  **NSF**, **NSFE** (NES / Famicom), **SPC** (Super Nintendo / Super Famicom), **GBS** (Game Boy),
+  **HES** (PC Engine / TurboGrafx-16), **AY** (ZX Spectrum / Amstrad CPC), **KSS** (MSX / Sega Master System / Game Gear),
+  and **SAP** (Atari XL/XE), including `.gz`-compressed variants, per-channel oscilloscopes, mute/solo, and automatic
+  multi-track expansion in playlists (`path#track` in M3U/JSON).
+- **Tracker pattern note, instrument, volume, and `NoteOff` (`===`) decoding for all 8 GME formats**:
+  - **NSF / NSFE**: 2A03 APU (Pulse 1/2, Triangle, Noise, DPCM) plus expansion chips **VRC6**, **Namco 163** (1–8 channels),
+    **Sunsoft 5B** (FME-7), **FDS**, **MMC5**, and **VRC7** (6× FM).
+  - **SPC**: 8× Sony S-DSP voices (14-bit pitch → relative note, `SRCN` sample index as instrument, ADSR envelope + L/R volume,
+    `KON`/`KOFF`, and pitch modulation).
+  - **GBS**: 4× Game Boy DMG channels (Square 1/2, Wave, Noise).
+  - **HES**: 6× HuC6280 channels (5-bit wavetable, DDA PCM, and noise modes).
+  - **AY**: 3× AY-3-8910 / YM2149 channels + ZX Spectrum Beeper.
+  - **KSS**: Sega Master System SN76489 PSG or MSX AY-3-8910 + Konami SCC wavetable (5 channels).
+  - **SAP**: 4× (mono) or 8× (stereo) Atari POKEY channels (8-bit and linked 16-bit dividers, `AUDCTL` clocks, poly/pure tone).
+- **VGM register note decoding** for **Game Boy DMG (`0xB3`)**, **HuC6280 (`0xB9`)**, and **Atari POKEY (`0xBB`)**.
+
+### Fixed
+- **Smooth 60 Hz pattern scrolling decoupled from row speed**: pattern view now interpolates fractional sub-row positions
+  (`rowFractionAtFrame()`) so slow row durations (e.g. `1/10 s`) scroll smoothly at display refresh rate instead of stepping
+  at 10 FPS.
+- **Playlist mouse wheel scrolling**: fixed an issue where `revealSel = true` was set on every frame while playing, snapping
+  the playlist scroll back to the active track and blocking mouse wheel scrolling.
+
 ## [1.0.0-rc3] - 2026-11-25
 
 ### Added
@@ -75,5 +102,7 @@ First release candidate. Distribution: portable ZIP only (Windows 10 22H2+, x64,
 - Licences of some libvgm cores are not declared upstream (see `docs/licensing/libvgm-audit.md`).
   Enabled by decision: NSFPlay-derived NES cores, Maxim SN76489, Gens YM2612/SCD PCM, superctr QSound.
 
+[1.0.0]: https://github.com/C4rl0s79/ChipJuke/releases/tag/v1.0.0
+[1.0.0-rc3]: https://github.com/C4rl0s79/ChipJuke/releases/tag/v1.0.0-rc3
 [1.0.0-rc2]: https://github.com/C4rl0s79/ChipJuke/releases/tag/v1.0.0-rc2
 [1.0.0-rc1]: https://github.com/C4rl0s79/ChipJuke/releases/tag/v1.0.0-rc1
