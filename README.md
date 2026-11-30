@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <b>ChipJuke</b> plays VGM / VGZ chip music on Windows and shows what every channel is doing —<br>
+  <b>ChipJuke</b> plays VGM / VGZ and console / computer chiptune formats (NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) on Windows and shows what every channel is doing —<br>
   real notes read from the chip registers, an oscilloscope per channel, mute / solo — fully playable with a gamepad.
 </p>
 
@@ -32,19 +32,19 @@
 
 ## Why ChipJuke
 
-Most VGM players show a tag list and a progress bar. ChipJuke shows the music the way a tracker does
+Most chiptune and VGM players show a tag list and a progress bar. ChipJuke shows the music the way a tracker does
 (FastTracker 2 layout): a strip of per-channel oscilloscopes on top and, always under it, a scrolling pattern with the
 **notes, instruments and volumes the game actually wrote to the sound chip**. You can mute or solo any channel and hear
 the result immediately, and you can do all of it from the couch with a gamepad.
 
 | | |
 |---|---|
-| 🎹 **Real notes** | Decoded offline from register writes in the VGM stream — not guessed from audio. |
-| 📈 **Scope per channel** | Each channel is rendered by its own copy of the emulated chip, so its scope is the real channel sound. |
+| 🎹 **Real notes** | Decoded offline from chip register writes in VGM streams and emulated console APU / DSP state (`libgme`) — not guessed from audio. |
+| 📈 **Scope per channel** | Each channel is rendered by its own copy of the emulated chip (or isolated voice), so its scope is the real channel sound. |
 | 🔇 **Mute / solo** | Per channel and globally, with ProTracker-style VU meters. |
 | 🎮 **Gamepad first** | Every panel, dialog and the built-in file browser work with a pad; bindings are remappable. |
-| 📂 **Jukebox** | Named playlists, M3U import/export, background folder scan, repeat / shuffle, session restore. |
-| 📦 **One file** | A single portable `ChipJuke.exe` (~9 MB): libvgm, SDL3, Dear ImGui and the CRT are linked statically. |
+| 📂 **Jukebox** | Named playlists, automatic expansion of multi-track files (`path#track`), M3U import/export, background folder scan, repeat / shuffle, session restore. |
+| 📦 **One file** | A single portable `ChipJuke.exe` (~9 MB): libvgm, Game_Music_Emu (`libgme`), SDL3, Dear ImGui and the CRT are linked statically. |
 
 ## Download
 
@@ -52,7 +52,7 @@ Get **`ChipJuke-<version>-win64.zip`** from the [Releases](https://github.com/C4
 
 1. *(optional)* Verify it in PowerShell: `Get-FileHash ChipJuke-<version>-win64.zip -Algorithm SHA256` must match `SHA256SUMS.txt`.
 2. Extract the ZIP anywhere (for example `D:\Tools\ChipJuke`).
-3. Run `ChipJuke.exe` and drop a `.vgm` / `.vgz` file or a whole folder onto the window.
+3. Run `ChipJuke.exe` and drop a `.vgm` / `.vgz` / `.nsf` / `.nsfe` / `.spc` / `.gbs` / `.hes` / `.ay` / `.kss` / `.sap` file or a whole folder onto the window.
 
 **Requirements:** Windows 10 22H2 or newer (x64), a Direct3D 11 GPU driver and an audio output. Nothing to install —
 no DLLs, no Visual C++ redistributable. To uninstall, delete the folder (and `%APPDATA%\ChipJuke`, if it was created).
@@ -64,7 +64,7 @@ The current version is **1.0.0**. Please report problems in
 
 ### Tracker view
 - Oscilloscope strip (small / large / hidden, F4) with a VU meter per channel; master scope and stereo VU at the bottom.
-- Pattern grid centred on the playing row; row length from 1/120 s to 1/10 s (default 1/20 s, `+` / `-`).
+- Pattern grid centred on the playing row with smooth 60 Hz sub-row scrolling; row length from 1/120 s to 1/10 s (default 1/20 s, `+` / `-`).
 - Columns are wide and scroll horizontally together with the scopes when a chip has many channels.
 - Notes are shown FT2-style (`C-4`, `===` for key-off), with instrument and volume columns.
 
@@ -78,10 +78,12 @@ The current version is **1.0.0**. Please report problems in
 
 | Family | Chips |
 |---|---|
-| PSG / square / wavetable | SN76489, AY8910, Game Boy DMG, HuC6280 (PC Engine), Atari POKEY, NES APU + FDS + VRC6 + Namco 163 + Sunsoft 5B + MMC5, Konami SCC (K051649) |
+| PSG / square / wavetable | SN76489, AY8910 (+ ZX Spectrum Beeper), Game Boy DMG, HuC6280 (PC Engine), Atari POKEY, NES APU + FDS + VRC6 + Namco 163 + Sunsoft 5B + MMC5, Konami SCC (K051649) |
 | Yamaha FM | YM2612 (incl. DAC), YM2151, YM2203, YM2608 (OPNA), YM2610/B (OPNB), YM2413 / VRC7, YM3812, YM3526, Y8950 (incl. ADPCM), YMF262 |
 | PCM / ADPCM | SNES S-DSP (SPC700), SegaPCM, QSound (PCM voices), OKIM6295, OKIM6258, C140, K054539, K053260, GA20, YM2608/YM2610 ADPCM and rhythm |
 
+All 8 `libgme` formats (**NSF**, **NSFE**, **SPC**, **GBS**, **HES**, **AY**, **KSS**, **SAP**) decode notes, instruments, volumes, and `NoteOff` (`===`) across all voices.
+For Game Music Emu formats, ChipJuke builds the scrolling pattern in the background by emulating the track ahead of playback. For SPC, displayed notes represent relative sample pitch rather than the sample’s original tuning.
 Every other chip supported by libvgm **plays normally**; its columns show `...` instead of notes.
 For PCM chips a "note" is relative: the same sample at the same rate shows the same note.
 
@@ -90,22 +92,23 @@ put your own copy next to `ChipJuke.exe` or next to the track. Without it the In
 instruments are silent.
 
 ### Playback
-- VGM / VGZ files (`libvgm`) and console chiptune formats (`libgme`): **NSF**, **NSFE**, **SPC**, **GBS**, **HES**, **AY**, **KSS**, **SAP** (including `.gz`).
+- VGM / VGZ files (`libvgm`) and console / computer chiptune formats (`libgme`): **NSF**, **NSFE**, **SPC**, **GBS**, **HES**, **AY**, **KSS**, **SAP** (including `.gz`).
 - Loops twice by default with a 1 s fade-out; tunes without a loop end cleanly without a fade.
 - Audio through WASAPI (miniaudio) with output device selection; the player falls back to the default device if the
   chosen one disappears.
-- GD3 tags in English or Japanese (F3); UI in English or Polish (F2).
+- GD3 and GME tags in English or Japanese (F3); UI in English or Polish (F2).
 
 ### Playlists and files
 - Several named playlists, M3U / M3U8 import and export, drag & drop of files and folders.
-- Folders are scanned in the background (`.vgm`, `.vgz`, `.vgm.gz`); titles and lengths fill in as files are read.
+- Multi-track chiptune files (**NSF**, **NSFE**, **GBS**, **HES**, **AY**, **KSS**, **SAP**) automatically expand into individual subtrack entries (`path#track` in M3U and playlist JSON).
+- Folders are scanned in the background (`.vgm`, `.vgz`, `.nsf`, `.nsfe`, `.spc`, `.gbs`, `.hes`, `.ay`, `.kss`, `.sap`, plus `.gz` variants); titles and lengths fill in as files are read.
 - Built-in file browser for the gamepad: drives, recent folders, multi-select, "add this folder", M3U export without typing.
 - Settings, playlists and the last tune / position are restored on the next start.
 
 ### Robustness
-- The loader validates every file before libvgm sees it (header offsets, data-block budgets, DAC streams, chip clocks).
-- 10 libFuzzer targets (VGM header, command stream, GD3, gzip, decoder, pattern, settings, playlists, M3U, cache) with
-  regression corpora; 470+ unit and integration tests.
+- The loader validates every file before libvgm or libgme sees it (header offsets, data-block budgets, DAC streams, chip clocks, GME format headers).
+- 11 libFuzzer targets (VGM header, command stream, GD3, gzip, decoder, pattern, settings, playlists, M3U, cache, GME loader/decoder/pattern) with
+  regression corpora; 500+ unit and integration tests.
 - Network paths (`\\server\share`) are off by default because opening one can send your Windows credentials to that
   server; mapped network drives and links to shares are blocked in the file browser as well.
 
@@ -161,7 +164,7 @@ entry, right click opens the entry menu, drop files or folders onto the window.
 ## Command line
 
 ```
-ChipJuke.exe [options] [file.vgm | file.vgz | folder ...]
+ChipJuke.exe [options] [file.vgm | file.vgz | file.nsf | file.spc | ... | folder ...]
 ```
 
 Arguments are added to the active playlist and played; without arguments the last session is restored (paused).
@@ -210,7 +213,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\package.ps1     # clea
 ```
 
 - Dependencies (SDL3, Dear ImGui, miniaudio, zlib, nlohmann-json) come from vcpkg in manifest mode, triplet
-  `x64-windows-static`, pinned by `builtin-baseline`; libvgm is a git submodule built as a static library.
+  `x64-windows-static`, pinned by `builtin-baseline`; `libvgm` and `Game_Music_Emu` (`libgme`) are git submodules built as static libraries.
 - The version has one source: `project(VERSION)` and `VGMPLAY_VERSION_SUFFIX` in `CMakeLists.txt`.
 - `package.ps1` checks the result (no debug files, only system DLL dependencies) and writes a deterministic ZIP plus
   `SHA256SUMS.txt`. Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml), which builds, tests and drafts a release.
@@ -227,6 +230,9 @@ exact commit it was built from.
   into `ChipJuke.exe`. ChipJuke is an independent project and is not affiliated with libvgm or the VGMPlay player.
   Some libvgm cores carry their own licences and libvgm has no licence file upstream; see
   [docs/licensing/libvgm-audit.md](docs/licensing/libvgm-audit.md).
+- **[Game_Music_Emu (`libgme`)](https://github.com/libgme/game-music-emu)** by Shay Green, Michael Pyne and contributors
+  (LGPL-2.1-or-later, plus Mitsutaka Okazaki's `emu2413` under MIT; used under GPL-2.0-only compatibility, LGPL 2.1 §3) —
+  emulation and playback of NSF, NSFE, SPC, GBS, HES, AY, KSS and SAP formats, built statically into `ChipJuke.exe`.
 - [SDL3](https://libsdl.org), [Dear ImGui](https://github.com/ocornut/imgui), [miniaudio](https://miniaud.io),
   [zlib](https://zlib.net), [nlohmann/json](https://github.com/nlohmann/json), and the
   [BIZ UD Gothic](https://github.com/googlefonts/morisawa-biz-ud-gothic) font (SIL OFL 1.1).
