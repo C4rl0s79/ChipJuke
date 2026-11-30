@@ -259,6 +259,15 @@ inline bool runGme(Bytes in)
         const auto r = dec->render(buf.data(), kMaxBlockFrames, nullptr);
         if (r.ended || r.frames == 0) break;
     }
+    chipstate::PatternOptions opt;
+    opt.rowTicks = 2205;
+    opt.maxRows = 128;
+    auto pat = chipstate::buildGmePattern(raw, info, cfg.subtrack, opt);
+    if (pat.ok()) {
+        const auto& p = pat.value();
+        if (p.cells.size() != static_cast<std::size_t>(p.rowCount) * p.channels.size())
+            return false;
+    }
     return true;
 }
 

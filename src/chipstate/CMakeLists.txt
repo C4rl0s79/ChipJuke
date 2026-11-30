@@ -8,6 +8,7 @@ add_library(vgmplay_chipstate STATIC
     dec_opl.cpp
     dec_pcm.cpp
     dec_psg.cpp
+    gme_pattern.cpp
     pattern.cpp
 )
 add_library(vgmplay::chipstate ALIAS vgmplay_chipstate)
@@ -15,3 +16,5 @@ target_include_directories(vgmplay_chipstate PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/
 # Tabela dlugosci komend (src/format/cmdtable.hpp) - wspolna z pre-skanem; tylko naglowek, prywatnie.
 target_include_directories(vgmplay_chipstate PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../format)
 target_link_libraries(vgmplay_chipstate PUBLIC vgmplay::options vgmplay::format)
+target_link_libraries(vgmplay_chipstate PRIVATE gme::gme)
+target_compile_definitions(vgmplay_chipstate PRIVATE BLARGG_LITTLE_ENDIAN=1)
