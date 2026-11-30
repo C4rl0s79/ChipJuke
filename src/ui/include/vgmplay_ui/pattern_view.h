@@ -50,6 +50,9 @@ PatternTiming timingOf(const chipstate::Pattern& p, bool hasLoop);
 // Wiersz odpowiadajacy pozycji slyszanej. Po koncu danych: z petla -> loopStartRow + (nadmiar mod
 // dlugosc petli), bez petli -> ostatni wiersz. rowCount == 0 -> 0.
 std::uint64_t rowAtFrame(std::uint64_t audibleFrame, std::uint32_t sampleRate, const PatternTiming& t);
+// Ulamkowa czesc biezacego wiersza [0.0, 1.0) do plynnego sub-wierszowego przesuwania siatki nut
+// (60 Hz) przy dowolnej dlugosci wiersza (np. 1/10 s = 4410 tickow). Po koncu danych bez petli -> 0.
+float rowFractionAtFrame(std::uint64_t audibleFrame, std::uint32_t sampleRate, const PatternTiming& t);
 // Wiersz do narysowania dla "wirtualnego" wiersza (moze wykraczac poza koniec: wzorzec przed
 // koncem pokazuje juz poczatek petli). nullopt = brak (przed poczatkiem / za koncem bez petli).
 std::optional<std::uint64_t> displayRow(std::int64_t virtualRow, const PatternTiming& t);

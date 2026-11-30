@@ -321,12 +321,15 @@ struct NsfSampler {
     Tracked tr[32];
     int prevSqLen[2] = {};
     int prevSqEnv[2] = {};
+    int prevSqPhase[2] = {};
     int prevTriLen = 0;
     int prevNoiLen = 0;
     int prevNoiEnv = 0;
     int prevDmcLen = 0;
+    int prevDmcAddr = 0;
     int prevMmc5Len[2] = {};
     int prevMmc5Env[2] = {};
+    int prevMmc5Phase[2] = {};
     std::uint8_t prevVrc7Kon = 0;
     InstrumentBank dmcBank;
     InstrumentBank fdsBank;
@@ -338,21 +341,46 @@ struct NsfSampler {
         clock = (emu.header().speed_flags & 1) ? 1662607.0 : 1789772.72727;
     }
 
+    static void clearMarkers(Nes_Apu& apu)
+    {
+        Nes_Square& sq1 = rob::nesSq1(apu);
+        Nes_Square& sq2 = rob::nesSq2(apu);
+        Nes_Triangle& tri = rob::nesTri(apu);
+        Nes_Noise& noi = rob::nesNoi(apu);
+        sq1.reg_written[2] = sq1.reg_written[3] = false;
+        sq2.reg_written[2] = sq2.reg_written[3] = false;
+        tri.reg_written[2] = tri.reg_written[3] = false;
+        noi.reg_written[2] = noi.reg_written[3] = false;
+    }
+
+    static void clearBeforeStep(Nsf_Emu& emu)
+    {
+        clearMarkers(*emu.apu_());
+        if (Nes_Mmc5_Apu* mmc5 = rob::nsfMmc5(emu)) {
+            clearMarkers(*mmc5);
+        }
+    }
+
     void sampleSquare(Recorder& rec, std::size_t ch, const Nes_Square& sq, bool enabled, bool hasSweep,
-                      int& prevLen, int& prevEnv)
+                      int& prevLen, int& prevEnv, int& prevPhase)
     {
         const int timer = sq.period();
-        const int v = sq.volume();
+        const bool constVol = (sq.regs[0] & 0x10) != 0;
+        const int envVal = sq.reg_written[3] ? 15 : sq.envelope;
+        const int v = sq.length_counter == 0 ? 0 : (constVol ? (sq.regs[0] & 15) : envVal);
         bool audible = enabled && v > 0 && timer >= 8;
         if (audible && hasSweep) {
             int offset = timer >> (sq.regs[1] & 7);
             if (sq.regs[1] & 8) offset = 0;
             if (timer + offset >= 0x800) audible = false;
         }
-        const bool constVol = (sq.regs[0] & 0x10) != 0;
-        const bool retrig = sq.reg_written[3] || (sq.length_counter > prevLen) || (!constVol && sq.envelope > prevEnv);
+        const bool phaseReset = (sq.phase == Nes_Square::phase_range - 1) &&
+                                ((timer + 1) * 2 <= 900 || sq.phase != prevPhase);
+        const bool retrig = sq.reg_written[3] || (sq.length_counter > prevLen) ||
+                            (!constVol && envVal > prevEnv) || phaseReset;
         prevLen = sq.length_counter;
-        prevEnv = sq.envelope;
+        prevEnv = envVal;
+        prevPhase = sq.phase;
 
         const int midi = midiFromHz(clock / (16.0 * (timer + 1.0)));
         const auto inst = static_cast<std::uint8_t>(sq.regs[0] >> 6);
@@ -379,14 +407,16 @@ struct NsfSampler {
         Nes_Dmc& dmc = rob::nesDmc(apu);
 
         // 0..1: Square 1, Square 2
-        sampleSquare(rec, 0, sq1, (enables & 1) != 0, true, prevSqLen[0], prevSqEnv[0]);
-        sampleSquare(rec, 1, sq2, (enables & 2) != 0, true, prevSqLen[1], prevSqEnv[1]);
+        sampleSquare(rec, 0, sq1, (enables & 1) != 0, true, prevSqLen[0], prevSqEnv[0], prevSqPhase[0]);
+        sampleSquare(rec, 1, sq2, (enables & 2) != 0, true, prevSqLen[1], prevSqEnv[1], prevSqPhase[1]);
 
         // 2: Triangle
         {
             const int timer = tri.period();
-            const bool audible = (enables & 4) != 0 && tri.length_counter > 0 && tri.linear_counter > 0 && timer >= 2;
-            const bool retrig = tri.reg_written[3] || (tri.length_counter > prevTriLen);
+            const int lin = tri.reg_written[3] ? (tri.regs[0] & 0x7F) : tri.linear_counter;
+            const bool audible = (enables & 4) != 0 && tri.length_counter > 0 && lin > 0 && timer >= 2;
+            const bool retrig = tri.reg_written[3] || (tri.length_counter > prevTriLen) ||
+                                (tri.reg_written[2] && !tr[2].on);
             prevTriLen = tri.length_counter;
             const int midi = midiFromHz(clock / (32.0 * (timer + 1.0)));
             emitState(rec, 2, tr[2], audible, midi, 0, 0x40, retrig && audible);
@@ -394,13 +424,14 @@ struct NsfSampler {
 
         // 3: Noise
         {
-            const int v = noi.volume();
-            const bool audible = (enables & 8) != 0 && v > 0;
             const bool constVol = (noi.regs[0] & 0x10) != 0;
+            const int envVal = noi.reg_written[3] ? 15 : noi.envelope;
+            const int v = noi.length_counter == 0 ? 0 : (constVol ? (noi.regs[0] & 15) : envVal);
+            const bool audible = (enables & 8) != 0 && v > 0;
             const bool retrig = noi.reg_written[3] || (noi.length_counter > prevNoiLen) ||
-                                (!constVol && noi.envelope > prevNoiEnv);
+                                (!constVol && envVal > prevNoiEnv);
             prevNoiLen = noi.length_counter;
-            prevNoiEnv = noi.envelope;
+            prevNoiEnv = envVal;
             int midi = midiFromHz(clock / (32.0 * kNoisePeriod[noi.regs[2] & 15]));
             if (midi < 0) midi = 127;
             const std::uint8_t inst = (noi.regs[2] & 0x80) ? 2 : 1;
@@ -410,8 +441,10 @@ struct NsfSampler {
         // 4: DMC
         {
             const bool audible = dmc.length_counter > 0;
-            const bool retrig = dmc.length_counter > prevDmcLen;
+            const bool retrig = (dmc.length_counter > prevDmcLen) ||
+                                (audible && dmc.address < prevDmcAddr);
             prevDmcLen = dmc.length_counter;
+            prevDmcAddr = audible ? dmc.address : 0;
             int midi = -1;
             std::uint8_t inst = kValueNone;
             if (audible) {
@@ -517,9 +550,9 @@ struct NsfSampler {
         if (Nes_Mmc5_Apu* mmc5 = rob::nsfMmc5(emu)) {
             const int mEn = rob::nesEnables(*mmc5);
             sampleSquare(rec, ch, rob::nesSq1(*mmc5), (mEn & 1) != 0, false,
-                         prevMmc5Len[0], prevMmc5Env[0]);
+                         prevMmc5Len[0], prevMmc5Env[0], prevMmc5Phase[0]);
             sampleSquare(rec, ch + 1, rob::nesSq2(*mmc5), (mEn & 2) != 0, false,
-                         prevMmc5Len[1], prevMmc5Env[1]);
+                         prevMmc5Len[1], prevMmc5Env[1], prevMmc5Phase[1]);
             ch += 3; // trzeci glos MMC5 (PCM) nie jest uzywany przez zapisy rejestrow
         }
 
@@ -557,6 +590,9 @@ struct SpcSampler {
         Spc_Dsp::env_release, Spc_Dsp::env_release, Spc_Dsp::env_release, Spc_Dsp::env_release,
         Spc_Dsp::env_release, Spc_Dsp::env_release, Spc_Dsp::env_release, Spc_Dsp::env_release
     };
+    int prevEnv[8] = {};
+    int prevBrrAddr[8] = {};
+    int prevBrrOff[8] = {};
 
     void clearKonBeforeStep(Spc_Emu& emu)
     {
@@ -579,9 +615,12 @@ struct SpcSampler {
             for (std::size_t i = 0; i < 8; ++i) {
                 emitState(rec, i, tr[i], false, -1, kValueNone, 0);
                 prevMode[i] = Spc_Dsp::env_release;
+                prevEnv[i] = 0;
             }
             return;
         }
+
+        const unsigned dirBase = static_cast<unsigned>(regs[Spc_Dsp::r_dir]) * 0x100u;
 
         for (int i = 0; i < 8; ++i) {
             const Spc_Dsp::voice_t& v = voices[i];
@@ -597,12 +636,25 @@ struct SpcSampler {
 
             const int pitch = (static_cast<int>(vr[Spc_Dsp::v_pitchl]) |
                                (static_cast<int>(vr[Spc_Dsp::v_pitchh]) << 8)) & 0x3FFF;
-            const bool active = (v.kon_delay > 0) || (v.env > 0) || (v.env_mode != Spc_Dsp::env_release);
+            // W S-DSP glos w trybie env_sustain z ADSR po opadnieciu obwiedni do v.env == 0 NIE przechodzi
+            // sam do env_release (zostaje w env_sustain z v.env == 0); aktywnosc glosu zalezy wiec od
+            // kon_delay > 0, env_attack lub niezerowej obwiedni v.env > 0.
+            const bool active = (v.kon_delay > 0) || (v.env_mode == Spc_Dsp::env_attack) ||
+                                (v.env > 0 && v.env_mode != Spc_Dsp::env_release);
             const bool isNoise = (nonMask & (1 << i)) != 0;
             const bool audible = active && maxVol > 0 && (isNoise || pitch > 0);
+
+            // Detekcja retriggera: oprocz rejestru KON i fazy kon_delay/env_attack uwzględnia skok obwiedni
+            // w gore z fazy decay/sustain/release (gdy szybki atak AR=15 skonczyl sie wewnatrz okna kroku).
+            const bool envJumped = (prevMode[i] != Spc_Dsp::env_attack) && (v.env > prevEnv[i] + 0x40);
             const bool retrig = ((konWritten & (1 << i)) != 0) || (v.kon_delay > 0) ||
-                                (v.env_mode == Spc_Dsp::env_attack && prevMode[i] != Spc_Dsp::env_attack);
+                                (v.env_mode == Spc_Dsp::env_attack && prevMode[i] != Spc_Dsp::env_attack) ||
+                                envJumped;
             prevMode[i] = v.env_mode;
+            prevEnv[i] = v.env;
+            prevBrrAddr[i] = v.brr_addr;
+            prevBrrOff[i] = v.brr_offset;
+            (void)dirBase;
 
             int midi = -1;
             if (audible) {
@@ -613,7 +665,11 @@ struct SpcSampler {
                 }
             }
             const auto inst = static_cast<std::uint8_t>(std::min<unsigned>(vr[Spc_Dsp::v_srcn], 254u));
-            const std::uint8_t vol = scaleVolume(std::min(maxVol, 127), 127);
+            const int envScale = (v.kon_delay > 0 || v.env_mode == Spc_Dsp::env_attack)
+                                     ? 0x7FF
+                                     : std::clamp(v.env, 0, 0x7FF);
+            const int effVol = (std::min(maxVol, 127) * envScale + 0x3FF) / 0x7FF;
+            const std::uint8_t vol = scaleVolume(std::max(audible ? 1 : 0, effVol), 127);
             emitState(rec, static_cast<std::size_t>(i), tr[i], audible, midi, inst, vol, retrig && audible);
         }
     }
@@ -1034,9 +1090,13 @@ Result<Pattern> buildGmePattern(std::span<const std::uint8_t> raw, const format:
                 else if (sapSampler) sapSampler->sample(host.rec, static_cast<Sap_Emu&>(*emu));
             };
 
+            // Probka poczatkowa po wykonaniu procedury INIT w start_track()
+            sampleCurrent();
+
             Music_Emu::sample_t dummy[2] = {};
             std::uint64_t tickRem = 0;
             while (host.now < totalTicks && !emu->track_ended()) {
+                if (nsfSampler) NsfSampler::clearBeforeStep(static_cast<Nsf_Emu&>(*emu));
                 if (emu->play(2, dummy) != nullptr) break;
                 sampleCurrent();
 

@@ -594,6 +594,22 @@ TEST_CASE("gme/chipstate: dekodowanie nut dla wszystkich odtwarzaczy GME (NSF/NS
         const auto colMap = ui::mapPatternColumns(ti.value().layout, &pat);
         REQUIRE(colMap.size() == 5);
         for (int i = 0; i < 5; ++i) CHECK(colMap[static_cast<std::size_t>(i)] == i);
+
+        // Prawdziwy plik NSF (external/game-music-emu/test.nsf, zapisy APU w procedurze PLAY)
+        const auto realNsf = readBytes(seedNsfPath());
+        auto realGh = format::parseGmeHeader(realNsf);
+        REQUIRE(realGh.ok());
+        auto realPatRes = chipstate::buildGmePattern(realNsf, realGh.value(), 0, opt);
+        REQUIRE(realPatRes.ok());
+        const auto& realPat = realPatRes.value();
+        REQUIRE(realPat.channels.size() == 5);
+        std::size_t totalNotes = 0;
+        for (std::size_t ch = 0; ch < realPat.channels.size(); ++ch) {
+            for (std::uint64_t r = 0; r < realPat.rowCount; ++r) {
+                if (realPat.at(r, ch).note >= 0) ++totalNotes;
+            }
+        }
+        CHECK(totalNotes > 5);
     }
 
     // 2. SPC (SNES S-DSP: glos 0 KON, pitch = 0x1000 -> C-4 = MIDI 60, srcn = 3, vol = 0x40)

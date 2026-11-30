@@ -88,9 +88,16 @@ TEST_SUITE("ui/pattern_position")
         t.rowTicks = 735;
         t.rowCount = 1000;
         CHECK(rowAtFrame(0, 48000, t) == 0);
+        CHECK(rowFractionAtFrame(0, 48000, t) == doctest::Approx(0.0f));
+        CHECK(rowAtFrame(400, 48000, t) == 0);     // ~ polowa wiersza: 367 / 735
+        CHECK(rowFractionAtFrame(400, 48000, t) == doctest::Approx(367.0f / 735.0f).epsilon(0.01));
         CHECK(rowAtFrame(799, 48000, t) == 0);     // 799 klatek = 734 ticki
         CHECK(rowAtFrame(800, 48000, t) == 1);     // 800 klatek = 735 tickow
+        CHECK(rowFractionAtFrame(800, 48000, t) == doctest::Approx(0.0f));
         CHECK(rowAtFrame(48000, 48000, t) == 60);  // 1 s = 60 wierszy
+        t.rowTicks = 4410;                         // 1/10 s: sub-wierszowy ulamek daje plynny ruch 60 Hz
+        CHECK(rowAtFrame(2400, 48000, t) == 0);
+        CHECK(rowFractionAtFrame(2400, 48000, t) == doctest::Approx(0.5f).epsilon(0.01));
         t.rowTicks = 882;                          // 1/50 s
         CHECK(rowAtFrame(48000, 48000, t) == 50);
     }

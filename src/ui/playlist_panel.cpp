@@ -240,16 +240,36 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
     }
 
     // Zmiana playlisty lub biezacego wpisu: selekcja podaza za kursorem odtwarzania.
-    if (plLastList_ != ai) { plLastList_ = ai; plLastCursor_ = -2; plScroll_ = 0; plSel_ = std::max<long long>(0, pl->cursor); }
+    bool revealSel = false;
+    if (plLastList_ != ai) {
+        plLastList_ = ai;
+        plLastCursor_ = -2;
+        plScroll_ = 0;
+        plSel_ = std::max<long long>(0, pl->cursor);
+        revealSel = true;
+    }
     if (pl->cursor != plLastCursor_) {
         plLastCursor_ = pl->cursor;
-        if (pl->cursor >= 0) plSel_ = pl->cursor;
+        if (pl->cursor >= 0) {
+            plSel_ = pl->cursor;
+            revealSel = true;
+        }
     }
     plSel_ = std::clamp<long long>(plSel_, 0, n - 1);
+    if (plSel_ != plLastSel_) {
+        plLastSel_ = plSel_;
+        revealSel = true;
+    }
     const int maxScroll = static_cast<int>(std::max<long long>(0, n - plVisible_));
-    if (plSel_ < plScroll_) plScroll_ = static_cast<int>(plSel_);
-    if (plSel_ >= plScroll_ + plVisible_) plScroll_ = static_cast<int>(plSel_) - plVisible_ + 1;
-    if (ImGui::IsWindowHovered() && io.MouseWheel != 0.0f) plScroll_ -= static_cast<int>(io.MouseWheel * 3.0f);
+    if (revealSel) {
+        if (plSel_ < plScroll_) plScroll_ = static_cast<int>(plSel_);
+        if (plSel_ >= plScroll_ + plVisible_) plScroll_ = static_cast<int>(plSel_) - plVisible_ + 1;
+    }
+    if (ImGui::IsWindowHovered() && io.MouseWheel != 0.0f) {
+        int step = static_cast<int>(std::lround(io.MouseWheel * 3.0f));
+        if (step == 0) step = io.MouseWheel > 0.0f ? 1 : -1;
+        plScroll_ -= step;
+    }
     plScroll_ = std::clamp(plScroll_, 0, maxScroll);
 
     const format::Gd3Language gl = jp(view) ? format::Gd3Language::Jp : format::Gd3Language::En;

@@ -297,4 +297,38 @@ TEST_SUITE("ui/playlist_panel")
         f.key(Action::ToggleGd3Lang);
         CHECK(f.act.log.empty());   // zmiana lokalna, bez applySettings
     }
+
+    TEST_CASE("kolko myszy przewija playliste i pozycja nie wraca do selekcji w kolejnych klatkach")
+    {
+        Fixture f;
+        std::vector<playlist::Entry> many(40);
+        for (std::size_t i = 0; i < many.size(); ++i)
+            many[i].path = "C:/m/t" + std::to_string(i) + ".vgm";
+        REQUIRE(f.model.insert(0, 3, many).ok());
+        f.run();
+        CHECK(f.screen.playlistSelection() == 0);
+        CHECK(f.screen.playlistScroll() == 0);
+
+        // Umiesc kursor myszy nad panelem playlisty (lewa gora pod paskiem transportu) i obroc kolko w dol
+        ImGuiIO& io = ImGui::GetIO();
+        io.MousePos = ImVec2(60.0f, 160.0f);
+        f.run(); // ustawienie hover na oknie ##playlist
+
+        io.MouseWheel = -2.0f; // przewiniecie w dol o 6 wierszy
+        f.run();
+        io.MouseWheel = 0.0f;
+        const int scrolled = f.screen.playlistScroll();
+        CHECK(scrolled == 6);
+
+        // Kolejne klatki bez ruchu kolka NIE moga cofnac plScroll_ z powrotem do plSel_ == 0
+        f.run();
+        f.run();
+        CHECK(f.screen.playlistScroll() == scrolled);
+        CHECK(f.screen.playlistSelection() == 0);
+
+        // Ruch selekcji klawiatura (Dol: 0 -> 1) przywraca widocznosc zaznaczonego wiersza
+        f.key(Action::Down);
+        CHECK(f.screen.playlistSelection() == 1);
+        CHECK(f.screen.playlistScroll() == 1);
+    }
 }

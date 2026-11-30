@@ -70,6 +70,15 @@ std::uint64_t rowAtFrame(std::uint64_t audibleFrame, std::uint32_t sampleRate, c
     return t.rowCount - 1;
 }
 
+float rowFractionAtFrame(std::uint64_t audibleFrame, std::uint32_t sampleRate, const PatternTiming& t)
+{
+    if (t.rowCount == 0 || t.rowTicks == 0) return 0.0f;
+    const std::uint64_t ticks = framesToTicks(audibleFrame, sampleRate);
+    const std::uint64_t row = ticks / t.rowTicks;
+    if (row >= t.rowCount && !(t.hasLoop && t.loopStartRow < t.rowCount)) return 0.0f;
+    return static_cast<float>(ticks % t.rowTicks) / static_cast<float>(t.rowTicks);
+}
+
 std::optional<std::uint64_t> displayRow(std::int64_t virtualRow, const PatternTiming& t)
 {
     if (virtualRow < 0 || t.rowCount == 0) return std::nullopt;
