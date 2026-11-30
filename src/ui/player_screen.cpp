@@ -771,10 +771,12 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
     const bool hasLoop = view.info && view.info->loopFrames > 0;
     PatternTiming timing;
     std::uint64_t cur = 0;
+    float rowFrac = 0.0f;
     currentRow_ = -1;
     if (pat) {
         timing = timingOf(*pat, hasLoop);
         cur = rowAtFrame(view.transport.audibleFrame, view.sampleRate, timing);
+        rowFrac = rowFractionAtFrame(view.transport.audibleFrame, view.sampleRate, timing);
         currentRow_ = static_cast<long long>(cur);
     }
 
@@ -993,38 +995,52 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
     }
     dl->PopClipRect();
 
-    // ---- wzorzec: kursor odtwarzania w srodku, wiersze przesuwaja sie razem z pozycja slyszana ----
+    // ---- wzorzec: kursor odtwarzania stoi nieruchomo w srodku, a wiersze przesuwaja sie plynnie (60 kl/s) ----
     dl->PushClipRect(ImVec2(wp.x, gridTop), ImVec2(wp.x + w, gridBottom + dpi), true);
+    const float cursorY = gridTop + static_cast<float>(cursorIdx) * rowH;
+    const float subRowPx = pat ? rowFrac * rowH : 0.0f;
     if (!pat) {
-        clippedText(dl, left + cw, rightEdge, gridTop + rowH * static_cast<float>(cursorIdx), col32(p.textDim),
+        clippedText(dl, left + cw, rightEdge, cursorY, col32(p.textDim),
                     tr(view.patternBuilding || view.loading ? Str::PatternBuilding : Str::PatternNone));
     }
     static const char* const kDots = "\xC2\xB7\xC2\xB7\xC2\xB7";
     const ImU32 dimEmpty = col32(withAlpha(p.textDim, 0.40f));
-    for (int i = 0; pat && i < visRows; ++i) {
-        const float ry = gridTop + static_cast<float>(i) * rowH;
-        const bool isCursor = i == cursorIdx;
+    for (int i = 0; pat && i <= visRows; ++i) {
+        const float ry = gridTop + static_cast<float>(i) * rowH - subRowPx;
+        if (ry + rowH < gridTop || ry > gridBottom + dpi) continue;
         const std::optional<std::uint64_t> dr = displayRow(static_cast<std::int64_t>(cur) + (i - cursorIdx), timing);
         const ImVec2 a(left, ry), b(rightEdge, ry + rowH);
         if (dr) {
             if (*dr % 16 == 0) dl->AddRectFilled(a, b, col32(p.gridBar));
             else if (*dr % 4 == 0) dl->AddRectFilled(a, b, col32(p.gridBeat));
         }
-        if (isCursor) dl->AddRectFilled(a, b, col32(p.cursorRow));
+    }
+    if (pat) {
+        dl->AddRectFilled(ImVec2(left, cursorY), ImVec2(rightEdge, cursorY + rowH), col32(p.cursorRow));
+        if (chan_ >= vis.first && chan_ <= vis.last) {
+            const float selX = colX(chan_);
+            dl->PushClipRect(ImVec2(viewL, cursorY), ImVec2(rightEdge + dpi, cursorY + rowH), true);
+            dl->AddRectFilled(ImVec2(selX, cursorY), ImVec2(selX + colW - gap, cursorY + rowH),
+                              col32(focused ? p.cursorCell : withAlpha(p.cursorCell, 0.45f)));
+            dl->PopClipRect();
+        }
+    }
+    for (int i = 0; pat && i <= visRows; ++i) {
+        const float ry = gridTop + static_cast<float>(i) * rowH - subRowPx;
+        if (ry + rowH < gridTop || ry > gridBottom + dpi) continue;
+        const bool isCursor = i == cursorIdx;
+        const std::optional<std::uint64_t> dr = displayRow(static_cast<std::int64_t>(cur) + (i - cursorIdx), timing);
         if (!dr) continue;
 
         char rn[24];
         std::snprintf(rn, sizeof rn, "%0*llX", digits, static_cast<unsigned long long>(*dr));
         dl->AddText(ImVec2(left + cw * 0.5f, ry + dpi), col32(isCursor || *dr % 4 == 0 ? p.text : p.textDim), rn);
 
-        dl->PushClipRect(ImVec2(viewL, ry), ImVec2(rightEdge + dpi, ry + rowH), true);   // komorki przewijaja sie pod numerami
+        dl->PushClipRect(ImVec2(viewL, std::max(ry, gridTop)), ImVec2(rightEdge + dpi, std::min(ry + rowH, gridBottom + dpi)), true);   // komorki przewijaja sie pod numerami
         for (int ch = vis.first; ch <= vis.last; ++ch) {
             const float cx = colX(ch);
             const float tx = cx + std::max(cw * 0.75f, (colW - gap - static_cast<float>(cellChars) * cw) * 0.5f);
             const bool sel = isCursor && ch == chan_;
-            if (sel)
-                dl->AddRectFilled(ImVec2(cx, ry), ImVec2(cx + colW - gap, ry + rowH),
-                                  col32(focused ? p.cursorCell : withAlpha(p.cursorCell, 0.45f)));
             const bool audible = !view.mix || view.mix->audible(ch);
             const ImVec4 chVec = p.channel[ch % kChannelCount];
             const int col = columnMap_[static_cast<std::size_t>(ch)];

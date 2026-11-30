@@ -85,7 +85,7 @@ std::vector<PatternChannel> one(ChipType type, std::uint8_t instance, std::uint3
     case ChipType::PWM32X:    ch(1); break;
     case ChipType::AY8910:    append(v, type, instance, true, {{"Ch ", 3}}); break;
     case ChipType::GameBoyDMG:
-        append(v, type, instance, false, {{"Square 1", 0}, {"Square 2", 0}, {"Wave", 0}, {"Noise", 0}});
+        append(v, type, instance, true, {{"Square 1", 0}, {"Square 2", 0}, {"Wave", 0}, {"Noise", 0}});
         break;
     case ChipType::NesApu:
         if (flags & 0x80000000u)   // bit 31 zegara = FDS
@@ -101,11 +101,11 @@ std::vector<PatternChannel> one(ChipType type, std::uint8_t instance, std::uint3
     case ChipType::OKIM6295:  append(v, type, instance, true, {{"Ch ", 4}}); break;
     case ChipType::K051649:   chd(5); break;
     case ChipType::K054539:   chd(8); break;
-    case ChipType::HuC6280:   ch(6); break;
+    case ChipType::HuC6280:   chd(6); break;
     case ChipType::C140:      chd(24); break;
     case ChipType::C219:      ch(16); break;
     case ChipType::K053260:   chd(4); break;
-    case ChipType::Pokey:     ch(4); break;
+    case ChipType::Pokey:     chd(4); break;
     case ChipType::QSound:    // PCM z dekoderem, ADPCM bez
         append(v, type, instance, true, {{"PCM ", 16}});
         append(v, type, instance, false, {{"ADPCM ", 3}});

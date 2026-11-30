@@ -53,6 +53,7 @@ public:
     int focusRow(Panel p) const { return grid(p).row; }
     int focusCol(Panel p) const { return grid(p).col; }
     long long playlistSelection() const { return plSel_; }
+    int playlistScroll() const { return plScroll_; }
     bool modalOpen() const { return dlg_.kind != DlgKind::None || settingsOpen_ || browser_.isOpen(); }
     // [E4] wbudowana przegladarka plikow (pad)
     bool browserOpen() const { return browser_.isOpen(); }
@@ -191,6 +192,7 @@ private:
     int setSel_ = 0;
     std::uint64_t seenNotice_ = 0;
     long long plSel_ = 0;
+    long long plLastSel_ = -1;
     long long plLastCursor_ = -2;
     std::size_t plLastList_ = static_cast<std::size_t>(-1);
     int plScroll_ = 0;

@@ -53,6 +53,9 @@ std::unique_ptr<ChipDecoder> makeDecoderFor(Host& h, const format::ChipEntry& e,
     case ChipType::SegaPcm: return makeSegaPcm(h, first, e.clockHz);
     case ChipType::GA20:    return makeGa20(h, first, e.clockHz);
     case ChipType::OKIM6258: return makeOkim6258(h, first, e.clockHz, e.flags);
+    case ChipType::GameBoyDMG: return makeGameBoyDmg(h, first, e.clockHz);
+    case ChipType::HuC6280: return makeHuC6280(h, first, e.clockHz);
+    case ChipType::Pokey:   return makePokey(h, first, e.clockHz);
     default: return nullptr;
     }
 }
@@ -173,6 +176,7 @@ private:
         case 0xC4: write(ChipType::QSound, 0, p[1], p[3], p[2]); break;   // dane BE: port = MSB
         case 0xD2: write(ChipType::K051649, p[1] >> 7, static_cast<std::uint8_t>(p[1] & 0x7F), p[2], p[3]); break;
         case 0xB8: write(ChipType::OKIM6295, p[1] >> 7, 0, p[1] & 0x7F, p[2]); break;
+        case 0xB3: write(ChipType::GameBoyDMG, p[1] >> 7, 0, p[1] & 0x7F, p[2]); break;
         case 0xB4: {   // NES APU / FDS: mapowanie rejestrow jak w libvgm (Cmd_NES_Reg)
             std::uint8_t ofs = p[1] & 0x7F;
             if (ofs == 0x3F) ofs = 0x23;
@@ -181,7 +185,9 @@ private:
             break;
         }
         case 0xB7: write(ChipType::OKIM6258, p[1] >> 7, 0, p[1] & 0x7F, p[2]); break;
+        case 0xB9: write(ChipType::HuC6280, p[1] >> 7, 0, p[1] & 0x7F, p[2]); break;
         case 0xBA: write(ChipType::K053260, p[1] >> 7, 0, p[1] & 0x7F, p[2]); break;
+        case 0xBB: write(ChipType::Pokey, p[1] >> 7, 0, p[1] & 0x7F, p[2]); break;
         case 0xBF: write(ChipType::GA20, p[1] >> 7, 0, p[1] & 0x7F, p[2]); break;
         case 0xC0: writeMem(ChipType::SegaPcm, p[2] >> 7, (p[1] | (p[2] << 8)) & 0x7FFFu, p[3]); break;
         case 0xD3: writeMem(ChipType::K054539, p[1] >> 7, ((p[1] << 8) | p[2]) & 0x7FFFu, p[3]); break;

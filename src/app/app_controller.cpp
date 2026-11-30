@@ -216,15 +216,21 @@ AppController::PatternDone AppController::buildPatternJob(const PatternJob& job)
                                                   ti.loopFrames > 0, job.rowTicks);
             }
         } else if (job.track && job.track->isGme()) {
-            // Formaty CPU z libgme nie maja strumienia rejestrow VGM: tworzymy lekka os wierszy (0 komorek),
-            // dzieki czemu siatka trackera przewija sie w rytm utworu z oscyloskopami per kanal i '...'.
             const std::uint32_t rt = job.rowTicks ? job.rowTicks : ui::kDefaultRowTicks;
-            auto p = std::make_shared<chipstate::Pattern>();
-            p->rowTicks = rt;
-            p->rowCount = std::max<std::uint64_t>(1, job.track->stream.totalSamples / rt);
-            if (job.track->header.hasLoop())
-                p->loopStartRow = std::min<std::uint64_t>(job.track->stream.loopStartSample / rt, p->rowCount - 1);
-            out.pattern = std::move(p);
+            if (job.track->gme) {
+                chipstate::PatternOptions opt;
+                opt.rowTicks = rt;
+                auto r = chipstate::buildGmePattern(job.track->raw(), *job.track->gme, job.track->subtrack, opt);
+                if (r.ok()) out.pattern = std::make_shared<const chipstate::Pattern>(std::move(r.value()));
+            }
+            if (!out.pattern) {
+                auto p = std::make_shared<chipstate::Pattern>();
+                p->rowTicks = rt;
+                p->rowCount = std::max<std::uint64_t>(1, job.track->stream.totalSamples / rt);
+                if (job.track->header.hasLoop())
+                    p->loopStartRow = std::min<std::uint64_t>(job.track->stream.loopStartSample / rt, p->rowCount - 1);
+                out.pattern = std::move(p);
+            }
         } else if (job.track) {
             chipstate::PatternOptions opt;
             opt.rowTicks = job.rowTicks;

@@ -1319,3 +1319,69 @@ TEST_CASE("chipstate: nowe uklady (NES, C140, K054539, K053260, Sega PCM, GA20, 
         for (const auto& c : p.channels) CHECK(c.decoded);
     }
 }
+
+TEST_CASE("chipstate: dekodery VGM dla Game Boy DMG (0xB3), HuC6280 (0xB9) i Atari POKEY (0xBB)")
+{
+    // 1. Game Boy DMG (indeks 19 = 0x80): Square 1 freq = 0x706 = 1798 -> C-5 (MIDI 72), duty = 2, vol = 0x40
+    {
+        Vgm v;
+        v.clock(19, 4'194'304);
+        v.raw({0xB3, 0x16, 0x80}); // NR52 power on
+        v.raw({0xB3, 0x15, 0xFF}); // NR51 routing
+        v.raw({0xB3, 0x14, 0x77}); // NR50 master vol
+        v.raw({0xB3, 0x01, 0x80}); // NR11 duty 2
+        v.raw({0xB3, 0x02, 0xF0}); // NR12 vol 15
+        v.raw({0xB3, 0x03, 0x06}); // NR13 freq lo
+        v.raw({0xB3, 0x04, 0x87}); // NR14 trigger + freq hi 7
+        v.wait(735);
+        v.raw({0xB3, 0x02, 0x00}); // NR12 DAC off -> key-off
+        v.wait(735);
+        const Pattern p = build(v.bytes());
+        REQUIRE(p.channels.size() == 4);
+        for (const auto& c : p.channels) CHECK(c.decoded);
+        CHECK(p.at(0, 0).note == 72);
+        CHECK(p.at(0, 0).instrument == 2);
+        CHECK(p.at(0, 0).volume == 0x40);
+        CHECK(p.at(1, 0).note == chipstate::kNoteOff);
+    }
+
+    // 2. HuC6280 (indeks 27 = 0xA4): clock = 3579545 Hz, period = 254 -> 3579545 / (32 * 254) = 440.4 Hz -> A-4 (MIDI 69)
+    {
+        Vgm v;
+        v.clock(27, 3'579'545);
+        v.raw({0xB9, 0x00, 0x00}); // select ch 0
+        v.raw({0xB9, 0x01, 0xFF}); // master balance
+        v.raw({0xB9, 0x05, 0xFF}); // ch balance
+        v.raw({0xB9, 0x02, 0xFE}); // period lo = 254
+        v.raw({0xB9, 0x03, 0x00}); // period hi = 0
+        v.raw({0xB9, 0x04, 0x9F}); // enable + vol 31
+        v.wait(735);
+        v.raw({0xB9, 0x04, 0x00}); // disable -> key-off
+        v.wait(735);
+        const Pattern p = build(v.bytes());
+        REQUIRE(p.channels.size() == 6);
+        for (const auto& c : p.channels) CHECK(c.decoded);
+        CHECK(p.at(0, 0).note == 69);
+        CHECK(p.at(0, 0).volume == 0x40);
+        CHECK(p.at(1, 0).note == chipstate::kNoteOff);
+    }
+
+    // 3. Atari POKEY (indeks 30 = 0xB0): clock = 1773447 Hz, AUDCTL = 0, AUDF1 = 71 -> A-4 (MIDI 69)
+    {
+        Vgm v;
+        v.clock(30, 1'773'447);
+        v.raw({0xBB, 0x08, 0x00}); // AUDCTL = 0
+        v.raw({0xBB, 0x00, 0x47}); // AUDF1 = 71
+        v.raw({0xBB, 0x01, 0xAF}); // AUDC1 = pure tone, vol 15
+        v.wait(735);
+        v.raw({0xBB, 0x01, 0xA0}); // vol 0 -> key-off
+        v.wait(735);
+        const Pattern p = build(v.bytes());
+        REQUIRE(p.channels.size() == 4);
+        for (const auto& c : p.channels) CHECK(c.decoded);
+        CHECK(p.at(0, 0).note == 69);
+        CHECK(p.at(0, 0).instrument == 5);
+        CHECK(p.at(0, 0).volume == 0x40);
+        CHECK(p.at(1, 0).note == chipstate::kNoteOff);
+    }
+}

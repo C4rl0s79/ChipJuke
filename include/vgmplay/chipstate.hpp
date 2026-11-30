@@ -70,4 +70,12 @@ struct PatternOptions {
                                            const format::StreamReport& stream,
                                            const PatternOptions& options = {});
 
+// Buduje wzorzec dla zwalidowanego utworu GME (NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) przez
+// przebieg offline emulatora libgme i probkowanie rejestrow/oscylatorow ukladow dzwiekowych.
+// Kolejnosc i identyfikatory kanalow sa zgodne z ChannelLayout zwracanym przez GmeDecoder::open().
+[[nodiscard]] Result<Pattern> buildGmePattern(std::span<const std::uint8_t> raw,
+                                              const format::GmeHeaderInfo& gme,
+                                              std::uint16_t subtrack,
+                                              const PatternOptions& options = {});
+
 } // namespace vgmplay::chipstate
