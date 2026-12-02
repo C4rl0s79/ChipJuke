@@ -25,7 +25,8 @@ set(_vgmplay_fuzz_lib "${_vgmplay_fuzz_libdir}/clang_rt.fuzzer-x86_64.lib")
 # (-fsanitize=fuzzer-no-link), inaczej libFuzzer widzi tylko kod samego celu (cov ~30 pkt) i nie ma
 # sprzezenia zwrotnego. Opcje dodajemy tu, zeby nie ruszac CMakeLists modulow.
 foreach(_t IN ITEMS vgmplay_format vgmplay_loader vgmplay_engine vgmplay_chipstate vgmplay_playlist
-                    vgmplay_library vgmplay_settings vgmplay_input vgm-player vgm-emu vgm-utils gme_static)
+                    vgmplay_library vgmplay_settings vgmplay_input vgm-player vgm-emu vgm-utils gme_static
+                    residfp_static sidplayfp_static)
     if(TARGET ${_t})
         target_compile_options(${_t} PRIVATE -fsanitize=fuzzer-no-link)
     endif()
@@ -58,3 +59,6 @@ vgmplay_add_fuzz(fuzz_m3u ${VGMPLAY_FUZZ_MODULES})
 vgmplay_add_fuzz(fuzz_library_cache ${VGMPLAY_FUZZ_MODULES})
 vgmplay_add_fuzz(fuzz_pattern ${VGMPLAY_FUZZ_MODULES})
 vgmplay_add_fuzz(fuzz_gme ${VGMPLAY_FUZZ_MODULES})
+vgmplay_add_fuzz(fuzz_mpt ${VGMPLAY_FUZZ_MODULES})
+vgmplay_add_fuzz(fuzz_libvgm_extra ${VGMPLAY_FUZZ_MODULES})
+vgmplay_add_fuzz(fuzz_sid ${VGMPLAY_FUZZ_MODULES})

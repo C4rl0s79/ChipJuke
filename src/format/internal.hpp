@@ -80,4 +80,10 @@ struct Utf8Result {
 };
 [[nodiscard]] Utf8Result utf16leToUtf8(std::span<const std::uint8_t> bytes, std::uint32_t maxBytes);
 
+// Szybkie sondowanie naglowka modulu trackerowego przez libopenmpt (mpt.cpp).
+[[nodiscard]] bool probeModuleFormat(std::span<const std::uint8_t> raw) noexcept;
+
+// Rozpoznanie surowego (bez naglowka GYMX) strumienia GYM (libvgm_extra.cpp).
+[[nodiscard]] bool probeRawGymFormat(std::span<const std::uint8_t> raw) noexcept;
+
 } // namespace vgmplay::format::detail

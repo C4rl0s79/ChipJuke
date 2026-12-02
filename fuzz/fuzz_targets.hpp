@@ -216,7 +216,7 @@ inline bool runLibraryCache(Bytes in)
 inline bool runPattern(Bytes in)
 {
     auto t = loader::loadTrackFromMemory(in, {}, smallLimits());
-    if (!t || !t.value().isVgm()) return true;
+    if (!t || !t.value().isLibvgm()) return true;
     static constexpr std::uint32_t kRowTicks[] = {2205, 735, 64, 44100};
     chipstate::PatternOptions opt;
     opt.rowTicks = kRowTicks[in.size() % 4];
@@ -263,6 +263,138 @@ inline bool runGme(Bytes in)
     opt.rowTicks = 2205;
     opt.maxRows = 128;
     auto pat = chipstate::buildGmePattern(raw, info, cfg.subtrack, opt);
+    if (pat.ok()) {
+        const auto& p = pat.value();
+        if (p.cells.size() != static_cast<std::size_t>(p.rowCount) * p.channels.size())
+            return false;
+    }
+    return true;
+}
+
+// Cel 12: pre-walidacja modulow trackerowych (parseModuleHeader) + MptDecoder + buildModulePattern.
+inline bool runModule(Bytes in)
+{
+    const auto lim = smallLimits();
+    auto d = format::decompressIfGzip(in, lim);
+    if (!d) return true;
+    const auto& raw = d.value().bytes;
+    auto mh = format::parseModuleHeader(raw, lim);
+    if (!mh) return true;
+    const auto& info = mh.value();
+    if (info.trackCount == 0 || info.trackCount > format::kMaxGmeSubtracks ||
+        info.subtracks.size() != info.trackCount)
+        return false;
+    for (const std::string* f : {&info.tags.trackEn, &info.tags.gameEn, &info.tags.systemEn,
+                                 &info.tags.authorEn, &info.tags.releaseDate, &info.tags.converter,
+                                 &info.tags.notes}) {
+        if (f->size() > lim.maxTagFieldBytes) return false;
+    }
+    auto dec = engine::makeMptDecoder();
+    DecoderConfig cfg;
+    cfg.sampleRate = 44100;
+    cfg.loopCount = 1;
+    cfg.fadeMs = 50;
+    cfg.defaultTrackSeconds = 1;
+    cfg.subtrack = static_cast<std::uint16_t>(in.size() % info.trackCount);
+    if (!dec->open(raw, cfg).ok()) return true;
+    if (!dec->start().ok()) return true;
+    std::vector<float> buf(2u * kMaxBlockFrames);
+    for (int step = 0; step < 8; ++step) {
+        const auto r = dec->render(buf.data(), kMaxBlockFrames, nullptr);
+        if (r.ended || r.frames == 0) break;
+    }
+    chipstate::PatternOptions opt;
+    opt.rowTicks = 2205;
+    opt.maxRows = 128;
+    auto pat = chipstate::buildModulePattern(raw, info, cfg.subtrack, opt);
+    if (pat.ok()) {
+        const auto& p = pat.value();
+        if (p.cells.size() != static_cast<std::size_t>(p.rowCount) * p.channels.size())
+            return false;
+    }
+    return true;
+}
+
+// Cel 13: pre-walidacja S98/DRO/GYM (parseLibvgmExtra) + VgmDecoder + chipstate::buildPattern.
+inline bool runLibvgmExtra(Bytes in)
+{
+    const auto lim = smallLimits();
+    auto d = format::decompressIfGzip(in, lim);
+    if (!d) return true;
+    const auto& raw = d.value().bytes;
+    auto ex = format::parseLibvgmExtra(raw, lim);
+    if (!ex) return true;
+    const auto& info = ex.value();
+    const std::span<const std::uint8_t> activeRaw =
+        !info.unpackedGym.empty() ? std::span<const std::uint8_t>(info.unpackedGym) : std::span<const std::uint8_t>(raw);
+    if (info.header.dataOffset > info.header.dataEnd || info.header.dataEnd > activeRaw.size())
+        return false;
+    for (const std::string* f : {&info.tags.trackEn, &info.tags.gameEn, &info.tags.systemEn,
+                                 &info.tags.authorEn, &info.tags.releaseDate, &info.tags.converter,
+                                 &info.tags.notes}) {
+        if (f->size() > lim.maxTagFieldBytes) return false;
+    }
+    auto dec = engine::makeVgmDecoder();
+    DecoderConfig cfg;
+    cfg.sampleRate = 44100;
+    cfg.loopCount = 1;
+    cfg.fadeMs = 50;
+    cfg.defaultTrackSeconds = 1;
+    if (!dec->open(raw, cfg).ok()) return true;
+    if (!dec->start().ok()) return true;
+    std::vector<float> buf(2u * kMaxBlockFrames);
+    for (int step = 0; step < 8; ++step) {
+        const auto r = dec->render(buf.data(), kMaxBlockFrames, nullptr);
+        if (r.ended || r.frames == 0) break;
+    }
+    chipstate::PatternOptions opt;
+    opt.rowTicks = 2205;
+    opt.maxRows = 128;
+    auto pat = chipstate::buildPattern(activeRaw, info.header, info.stream, opt);
+    if (pat.ok()) {
+        const auto& p = pat.value();
+        if (p.cells.size() != static_cast<std::size_t>(p.rowCount) * p.channels.size())
+            return false;
+    }
+    return true;
+}
+
+// Cel 14: pre-walidacja Commodore 64 SID (parseSidHeader) + SidDecoder + buildSidPattern.
+inline bool runSid(Bytes in)
+{
+    const auto lim = smallLimits();
+    auto d = format::decompressIfGzip(in, lim);
+    if (!d) return true;
+    const auto& raw = d.value().bytes;
+    auto sh = format::parseSidHeader(raw, lim);
+    if (!sh) return true;
+    const auto& info = sh.value();
+    if (info.trackCount == 0 || info.trackCount > format::kMaxGmeSubtracks ||
+        info.subtracks.size() != info.trackCount)
+        return false;
+    for (const std::string* f : {&info.tags.trackEn, &info.tags.gameEn, &info.tags.systemEn,
+                                 &info.tags.authorEn, &info.tags.releaseDate, &info.tags.converter,
+                                 &info.tags.notes}) {
+        if (f->size() > lim.maxTagFieldBytes) return false;
+    }
+    auto dec = engine::makeSidDecoder();
+    DecoderConfig cfg;
+    cfg.sampleRate = 44100;
+    cfg.loopCount = 1;
+    cfg.fadeMs = 50;
+    cfg.defaultTrackSeconds = 1;
+    cfg.subtrack = static_cast<std::uint16_t>(in.size() % info.trackCount);
+    if (!dec->open(raw, cfg).ok()) return true;
+    if (!dec->start().ok()) return true;
+    std::vector<float> buf(2u * kMaxBlockFrames);
+    for (int step = 0; step < 6; ++step) {
+        const auto r = dec->render(buf.data(), kMaxBlockFrames, nullptr);
+        if (r.ended || r.frames == 0) break;
+    }
+    chipstate::PatternOptions opt;
+    opt.rowTicks = 2205;
+    opt.maxRows = 32;
+    auto pat = chipstate::buildSidPattern(raw, info, cfg.subtrack, opt);
     if (pat.ok()) {
         const auto& p = pat.value();
         if (p.cells.size() != static_cast<std::size_t>(p.rowCount) * p.channels.size())

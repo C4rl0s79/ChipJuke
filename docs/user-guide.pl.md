@@ -4,7 +4,8 @@
 > w `ChipJuke.exe`. Wcześniejsza robocza nazwa to *vgmplay*: ustawienia z `%APPDATA%\vgmplay` są przy pierwszym
 > uruchomieniu przenoszone do `%APPDATA%\ChipJuke`.
 
-ChipJuke to odtwarzacz muzyki chiptune (VGM / VGZ oraz NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) w stylu trackera dla Windows. Wersja 1.0.0.
+ChipJuke to odtwarzacz muzyki chiptune (VGM / VGZ, S98, DRO, GYM, Commodore 64 SID, moduły trackerowe MOD / XM / S3M / IT
+oraz NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) w stylu trackera dla Windows. Wersja 1.1.0.
 Licencja: GPL-2.0-only. Angielski opis projektu: [README.md](../README.md).
 
 ## Wymagania
@@ -26,7 +27,7 @@ W folderze `samples\` są krótkie, syntetyczne pliki testowe z generatora proje
 ## Uruchamianie
 
 ```
-ChipJuke.exe [opcje] [plik.vgm|plik.vgz|folder ...]
+ChipJuke.exe [opcje] [plik.vgm|plik.sid|plik.xm|...|folder ...]
 ```
 
 - bez argumentów: wraca ostatnia sesja (playlisty, utwór, pozycja) — w pauzie;
@@ -67,6 +68,37 @@ i tempo = ta sama nuta). Pozostałe układy mają kolumnę „...” z podpisem 
 OPL4 (YMF278B, Moonsound) potrzebuje ROM-u próbek Yamahy `yrw801.rom` dla wbudowanych instrumentów. Program go nie
 zawiera — połóż własną kopię obok `ChipJuke.exe` albo obok utworu. Bez niego panel Info pokazuje ostrzeżenie, a
 instrumenty z ROM-u są ciche.
+
+## Obsługiwane formaty
+
+| Format | Rozszerzenia | Uwagi |
+|---|---|---|
+| VGM / VGZ | `.vgm`, `.vgz`, `.vgm.gz` | libvgm, wszystkie układy z listy wyżej |
+| S98 | `.s98` | PC-98 i inne japońskie komputery (FM / PSG); libvgm |
+| DRO | `.dro` | zapis DOSBox dla AdLib / Sound Blaster (OPL2 / dual OPL2 / OPL3); libvgm |
+| GYM / GYMX | `.gym` | Sega Mega Drive (YM2612 + SN76489), także spakowany GYMX; libvgm |
+| SID | `.sid`, `.psid`, `.rsid` | Commodore 64, PSID / RSID v1–v4, do 3 układów SID; libsidplayfp |
+| Moduły trackerowe | `.mod`, `.xm`, `.s3m`, `.it`, `.mptm`, `.med`, `.mo3`, `.669`, `.okt`, `.umx` i ok. 30 innych | libopenmpt |
+| Game Music Emu | `.nsf`, `.nsfe`, `.spc`, `.gbs`, `.hes`, `.ay`, `.kss`, `.sap` | libgme |
+
+Pliki VGM, S98, DRO, GYM, SID, formaty Game Music Emu oraz MOD / XM / S3M / IT / MPTM można też otworzyć spakowane
+gzipem (np. `.sid.gz`, `.xm.gz`, `.s98.gz`). Okno Ctrl+O ma osobne
+filtry dla VGM / S98 / DRO / GYM, SID, Game Music Emu i modułów trackerowych.
+
+**S98, DRO, GYM.** Grają przez te same rdzenie co VGM, więc Wzorzec pokazuje nuty układów FM, OPL i PSG, a wyciszanie
+kanałów działa tak samo. Pliki nie mają podutworów. Przed odtworzeniem program sprawdza plik (nagłówek, tablicę układów,
+długość danych, rozmiar po rozpakowaniu GYMX) i odrzuca uszkodzone zamiast przekazywać je do emulatora.
+
+**SID (Commodore 64).** Każdy układ SID ma 4 kanały: *Voice 1*, *Voice 2*, *Voice 3* i *Digi* (próbki odtwarzane przez
+rejestr głośności). Utwory z 2 lub 3 układami (2SID / 3SID) mają po 4 kanały na układ. Wzorzec pokazuje nuty i kształt fali.
+Wyciszenie kanału słychać z opóźnieniem ok. 4 ms. Plik SID nie zawiera długości utworu, więc każdy podutwór gra
+2 min 30 s. Pliki z wieloma podutworami rozwijają się na playliście w osobne pozycje (`plik.sid#N`). Nieobsługiwane:
+utwory RSID wymagające BASIC-a C64 oraz PSID w formacie Compute! MUS. Tytuły z pliku są konwertowane z Windows-1252.
+
+**Moduły trackerowe.** Wzorzec pokazuje prawdziwy pattern modułu: nuty, instrumenty, głośność, efekty i `===`.
+Każdy kanał modułu można wyciszyć lub wybrać solo; moduły z więcej niż 32 kanałami są dzielone na grupy po 32.
+Długość i pętla (skok `Bxx` lub pozycja restartu) są odczytywane z modułu. Moduły z kilkoma podutworami rozwijają się
+na playliście jak NSF. Formaty Amigi (MOD) grają z emulacją filtra Amigi.
 
 ## Sterowanie — klawiatura
 

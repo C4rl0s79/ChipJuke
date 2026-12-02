@@ -59,11 +59,20 @@ void showOpenFileDialog(SDL_Window* window, AppController& controller)
     static Target target;
     target = {&controller, Kind::Files};
     static const SDL_DialogFileFilter filters[] = {
-        {"Chiptune (*.vgm, *.vgz, *.nsf, *.nsfe, *.spc, *.gbs, *.hes, *.ay, *.kss, *.sap, *.gz)",
-         "vgm;vgz;vgm.gz;nsf;nsfe;spc;gbs;hes;ay;kss;sap;nsf.gz;nsfe.gz;spc.gz;gbs.gz;hes.gz;ay.gz;kss.gz;sap.gz"},
-        {"VGM (*.vgm, *.vgz, *.vgm.gz)", "vgm;vgz;vgm.gz"},
+        {"Chiptune & Tracker (*.vgm, *.vgz, *.s98, *.dro, *.gym, *.sid, *.nsf, *.spc, *.mod, *.xm, ...)",
+         "vgm;vgz;vgm.gz;s98;s98.gz;dro;dro.gz;gym;gym.gz;sid;psid;rsid;sid.gz;psid.gz;rsid.gz;"
+         "nsf;nsfe;spc;gbs;hes;ay;kss;sap;nsf.gz;nsfe.gz;spc.gz;gbs.gz;hes.gz;ay.gz;kss.gz;sap.gz;"
+         "mod;xm;s3m;it;mptm;stm;stx;mtm;med;okt;669;ult;far;mdl;ams;dbm;digi;dmf;dsm;dtm;gdm;j2b;m15;mo3;mt2;"
+         "nst;oxm;plm;psm;pt36;ptm;sfx;stk;stp;umx;wow;mdz;s3z;xmz;itz;mptmz;mod.gz;xm.gz;s3m.gz;it.gz;mptm.gz"},
+        {"VGM / S98 / DRO / GYM (*.vgm, *.vgz, *.s98, *.dro, *.gym, *.gz)",
+         "vgm;vgz;vgm.gz;s98;s98.gz;dro;dro.gz;gym;gym.gz"},
+        {"Commodore 64 SID (*.sid, *.psid, *.rsid, *.gz)",
+         "sid;psid;rsid;sid.gz;psid.gz;rsid.gz"},
         {"Game Music Emu (*.nsf, *.nsfe, *.spc, *.gbs, *.hes, *.ay, *.kss, *.sap, *.gz)",
          "nsf;nsfe;spc;gbs;hes;ay;kss;sap;nsf.gz;nsfe.gz;spc.gz;gbs.gz;hes.gz;ay.gz;kss.gz;sap.gz"},
+        {"Tracker Modules (*.mod, *.xm, *.s3m, *.it, *.mptm, *.med, *.mo3, ...)",
+         "mod;xm;s3m;it;mptm;stm;stx;mtm;med;okt;669;ult;far;mdl;ams;dbm;digi;dmf;dsm;dtm;gdm;j2b;m15;mo3;mt2;"
+         "nst;oxm;plm;psm;pt36;ptm;sfx;stk;stp;umx;wow;mdz;s3z;xmz;itz;mptmz;mod.gz;xm.gz;s3m.gz;it.gz;mptm.gz"},
         {"All files", "*"},
     };
     SDL_ShowOpenFileDialog(onSelected, &target, window, filters,

@@ -51,7 +51,11 @@ using InfoPtr = std::unique_ptr<gme_info_t, GmeInfoDeleter>;
     case format::TrackFormat::Sap:  return ChipType::Pokey;
     case format::TrackFormat::Spc:
     case format::TrackFormat::Kss:
-    case format::TrackFormat::Vgm:  break;
+    case format::TrackFormat::Vgm:
+    case format::TrackFormat::Module:
+    case format::TrackFormat::S98:
+    case format::TrackFormat::Dro:
+    case format::TrackFormat::Gym: break;
     }
     return ChipType::Unknown;
 }
@@ -67,7 +71,11 @@ using InfoPtr = std::unique_ptr<gme_info_t, GmeInfoDeleter>;
     case format::TrackFormat::Ay:   return "AY-3-8910";
     case format::TrackFormat::Kss:  return "KSS PSG/SCC";
     case format::TrackFormat::Sap:  return "POKEY";
-    case format::TrackFormat::Vgm:  break;
+    case format::TrackFormat::Vgm:
+    case format::TrackFormat::Module:
+    case format::TrackFormat::S98:
+    case format::TrackFormat::Dro:
+    case format::TrackFormat::Gym: break;
     }
     return "GME";
 }
@@ -421,7 +429,10 @@ std::unique_ptr<IDecoder> makeGmeDecoder()
 
 std::unique_ptr<IDecoder> makeDecoder(format::TrackFormat fmt)
 {
-    return fmt == format::TrackFormat::Vgm ? makeVgmDecoder() : makeGmeDecoder();
+    if (format::isLibvgmFormat(fmt)) return makeVgmDecoder();
+    if (format::isModuleFormat(fmt)) return makeMptDecoder();
+    if (format::isSidFormat(fmt)) return makeSidDecoder();
+    return makeGmeDecoder();
 }
 
 } // namespace vgmplay::engine

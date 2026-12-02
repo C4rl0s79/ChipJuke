@@ -189,7 +189,11 @@ constexpr int kStepMs = 4; // ~250 Hz probkowania stanu ukladu
     case format::TrackFormat::Sap:  return ChipType::Pokey;
     case format::TrackFormat::Spc:
     case format::TrackFormat::Kss:
-    case format::TrackFormat::Vgm:  break;
+    case format::TrackFormat::Vgm:
+    case format::TrackFormat::Module:
+    case format::TrackFormat::S98:
+    case format::TrackFormat::Dro:
+    case format::TrackFormat::Gym: break;
     }
     return ChipType::Unknown;
 }
@@ -205,7 +209,11 @@ constexpr int kStepMs = 4; // ~250 Hz probkowania stanu ukladu
     case format::TrackFormat::Ay:   return gme_ay_type;
     case format::TrackFormat::Kss:  return gme_kss_type;
     case format::TrackFormat::Sap:  return gme_sap_type;
-    case format::TrackFormat::Vgm:  break;
+    case format::TrackFormat::Vgm:
+    case format::TrackFormat::Module:
+    case format::TrackFormat::S98:
+    case format::TrackFormat::Dro:
+    case format::TrackFormat::Gym: break;
     }
     return nullptr;
 }

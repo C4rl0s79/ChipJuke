@@ -3,6 +3,29 @@
 Format: [Keep a Changelog](https://keepachangelog.com/). Versioning: [Semantic Versioning](https://semver.org/).
 Pre-release suffixes (`-rc1`) are stored in `VGMPLAY_VERSION_SUFFIX` in `CMakeLists.txt`.
 
+## [1.1.0] - 2026-12-02
+
+### Added
+- **Tracker modules** via libopenmpt 0.8.7 (MOD, XM, S3M, IT, MPTM and ~40 other formats, also `.gz`):
+  per-channel mute/solo, Amiga filter, pattern view with notes, instruments, volume, effects and `===`.
+- **S98, DRO and GYM/GYMX** through the bundled libvgm players, with own pre-validation (S98 varint overflow,
+  device table bounds, truncated DRO data, GYMX decompressed-size limit) and FM/OPL/PSG pattern notes.
+- **Commodore 64 SID** (PSID/RSID v1–v4, up to 3 SID chips) via libsidplayfp 3.1.2 + libresidfp 1.3.0:
+  4 channels per chip (3 voices + Digi), mute/solo, seeking, channel scopes, pattern notes and waveforms.
+
+### Fixed
+- VGM/S98/DRO/GYM: muted channels started playing again after seeking.
+- SID (code review of PR #6): *fade out* now ends the track instead of playing silence (also with endless looping);
+  muting voice 3 no longer changes OSC3/ENV3 as read by the tune (a shadow reSIDfp chip answers those reads), so
+  solo and channel scopes match normal playback; muting Digi no longer blocks the tune's own volume changes
+  (only fast `$D418` sample writes are held); seeking fast-forwards with `clockDigital()` (no filter or resampler)
+  up to ~46 ms before the target (120 s: 4.8 s -> 2.1 s), seeking forward continues from the current position
+  without resetting the C64, and channel-scope copies catch up in 1 s steps (`IDecoder::maxSyncSeekFrames()`)
+  instead of blocking the engine thread for seconds per copy.
+- Tracker modules: with endless looping, seeking past the end of a module without an explicit loop now wraps
+  to the matching position instead of the end.
+- S98 v2: the device table is limited to 16 entries, as in v3.
+
 ## [1.0.0] - 2026-11-30
 
 ### Added

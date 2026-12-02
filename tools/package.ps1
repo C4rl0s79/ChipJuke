@@ -119,6 +119,8 @@ if (-not $NoSamples) {
 # SOURCE.txt - GPL-2.0: skad wziac zrodla odpowiadajace tej binarce.
 $subCommit  = (git -C $root rev-parse HEAD:external/libvgm).Trim()
 $gmeCommit  = (git -C $root rev-parse HEAD:external/game-music-emu).Trim()
+$sidCommit  = (git -C $root rev-parse HEAD:external/libsidplayfp).Trim()
+$rsidCommit = (git -C $root rev-parse HEAD:external/libresidfp).Trim()
 $fullCommit = (git -C $root rev-parse HEAD).Trim()
 $srcUrl = if ($SourceUrl) { $SourceUrl } else { $Placeholder }
 $dirtyNote = if ($dirty) { ' (+ uncommitted changes)' } else { '' }
@@ -133,6 +135,8 @@ for this binary is available at:
   Commit     : $fullCommit$dirtyNote
   Submodule  : external/libvgm @ $subCommit
   Submodule  : external/game-music-emu @ $gmeCommit
+  Submodule  : external/libsidplayfp @ $sidCommit
+  Submodule  : external/libresidfp @ $rsidCommit
   Build      : tools\package.ps1 (MSVC, vcpkg triplet x64-windows-static; versions in vcpkg.json)
 
 Pelny kod zrodlowy odpowiadajacy tej binarce jest dostepny pod powyzszym adresem i commitem.

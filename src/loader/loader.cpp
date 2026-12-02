@@ -72,8 +72,10 @@ Result<LoadedTrack> loadImpl(std::span<const std::uint8_t> input, ByteBuffer* ow
         return makeError(ErrorCode::BadSignature, "nested gzip is not supported", 0);
 
     const auto fmt = format::identifyTrackFormat(dec.bytes);
-    if (fmt && *fmt != format::TrackFormat::Vgm) {
-        auto gh = format::parseGmeHeader(dec.bytes, limits);
+    if (fmt && (format::isGmeFormat(*fmt) || format::isModuleFormat(*fmt) || format::isSidFormat(*fmt))) {
+        auto gh = format::isModuleFormat(*fmt) ? format::parseModuleHeader(dec.bytes, limits)
+                  : format::isSidFormat(*fmt)  ? format::parseSidHeader(dec.bytes, limits)
+                                               : format::parseGmeHeader(dec.bytes, limits);
         if (!gh) return gh.error();
         if (cancel.isCancelled()) return cancelled();
         format::GmeHeaderInfo ginfo = std::move(gh).value();
@@ -95,6 +97,9 @@ Result<LoadedTrack> loadImpl(std::span<const std::uint8_t> input, ByteBuffer* ow
         } else if (ginfo.trackCount > 1 && !track.gd3.gameEn.empty()) {
             track.gd3.trackEn = track.gd3.gameEn + " #" + std::to_string(static_cast<unsigned>(subtrack) + 1u);
             track.gd3.present = true;
+        } else if (ginfo.trackCount > 1 && !track.gd3.trackEn.empty()) {
+            track.gd3.trackEn = track.gd3.trackEn + " #" + std::to_string(static_cast<unsigned>(subtrack) + 1u);
+            track.gd3.present = true;
         }
         const std::uint64_t durMs = st.hasLength ? st.durationMs : format::kDefaultGmeDurationMs;
         track.stream.totalSamples = msToVgmTicks(durMs);
@@ -112,6 +117,35 @@ Result<LoadedTrack> loadImpl(std::span<const std::uint8_t> input, ByteBuffer* ow
         const std::size_t rawSize = dec.bytes.size();
         dec.bytes.resize(rawSize + format::kParserPadding, 0);
         track.bytes = std::make_shared<const ByteBuffer>(std::move(dec.bytes));
+        track.path = path;
+        track.wasGzip = dec.wasGzip;
+        return track;
+    }
+
+    if (fmt && format::isLibvgmExtraFormat(*fmt)) {
+        if (subtrack == kDefaultSubtrack) subtrack = 0;
+        if (subtrack != 0)
+            return makeError(ErrorCode::InvalidArgument, "S98/DRO/GYM tracks do not have subtracks");
+        auto ex = format::parseLibvgmExtra(dec.bytes, limits);
+        if (!ex) return ex.error();
+        if (cancel.isCancelled()) return cancelled();
+        format::LibvgmExtraInfo info = std::move(ex).value();
+
+        LoadedTrack track;
+        track.formatKind = info.format;
+        track.subtrack = 0;
+        track.subtrackCount = 1;
+        track.header = std::move(info.header);
+        track.stream = std::move(info.stream);
+        track.gd3 = std::move(info.tags);
+        track.warnings = track.header.warnings;
+        track.warnings.insert(track.warnings.end(), track.stream.warnings.begin(), track.stream.warnings.end());
+
+        ByteBuffer finalBytes = !info.unpackedGym.empty() ? std::move(info.unpackedGym) : std::move(dec.bytes);
+        const std::size_t rawSize = finalBytes.size();
+        track.header.fileSize = rawSize;
+        finalBytes.resize(rawSize + format::kParserPadding, 0);
+        track.bytes = std::make_shared<const ByteBuffer>(std::move(finalBytes));
         track.path = path;
         track.wasGzip = dec.wasGzip;
         return track;

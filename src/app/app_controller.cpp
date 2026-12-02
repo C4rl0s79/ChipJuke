@@ -215,12 +215,16 @@ AppController::PatternDone AppController::buildPatternJob(const PatternJob& job)
                                                   ui::framesToTicks(ti.introFrames, job.sampleRate),
                                                   ti.loopFrames > 0, job.rowTicks);
             }
-        } else if (job.track && job.track->isGme()) {
+        } else if (job.track && (job.track->isGme() || job.track->isModule() || job.track->isSid())) {
             const std::uint32_t rt = job.rowTicks ? job.rowTicks : ui::kDefaultRowTicks;
             if (job.track->gme) {
                 chipstate::PatternOptions opt;
                 opt.rowTicks = rt;
-                auto r = chipstate::buildGmePattern(job.track->raw(), *job.track->gme, job.track->subtrack, opt);
+                auto r = job.track->isModule()
+                             ? chipstate::buildModulePattern(job.track->raw(), *job.track->gme, job.track->subtrack, opt)
+                         : job.track->isSid()
+                             ? chipstate::buildSidPattern(job.track->raw(), *job.track->gme, job.track->subtrack, opt)
+                             : chipstate::buildGmePattern(job.track->raw(), *job.track->gme, job.track->subtrack, opt);
                 if (r.ok()) out.pattern = std::make_shared<const chipstate::Pattern>(std::move(r.value()));
             }
             if (!out.pattern) {
@@ -326,6 +330,8 @@ void AppController::handleEvent(const engine::EngineEvent& e)
                         if (!st.title.empty()) sd.title = st.title;
                         else if (!track_->gd3.gameEn.empty())
                             sd.title = track_->gd3.gameEn + " #" + std::to_string(static_cast<unsigned>(i) + 1u);
+                        else if (!track_->gd3.trackEn.empty())
+                            sd.title = track_->gd3.trackEn + " #" + std::to_string(static_cast<unsigned>(i) + 1u);
                         const std::uint64_t rawMs = st.hasLength ? st.durationMs : format::kDefaultGmeDurationMs;
                         sd.durationMs = std::min<std::uint64_t>(rawMs, kMaxDurMs);
                         d.subtracks.push_back(std::move(sd));

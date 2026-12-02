@@ -18,6 +18,8 @@ namespace vgmplay::engine {
 
 [[nodiscard]] std::unique_ptr<IDecoder> makeVgmDecoder();
 [[nodiscard]] std::unique_ptr<IDecoder> makeGmeDecoder();
+[[nodiscard]] std::unique_ptr<IDecoder> makeMptDecoder();
+[[nodiscard]] std::unique_ptr<IDecoder> makeSidDecoder();
 [[nodiscard]] std::unique_ptr<IDecoder> makeDecoder(format::TrackFormat fmt);
 
 } // namespace vgmplay::engine

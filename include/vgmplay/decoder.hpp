@@ -94,6 +94,9 @@ public:
     [[nodiscard]] virtual RenderResult render(float* interleavedLR, std::uint32_t maxFrames,
                                               ScopeBlock* scope) = 0;
     [[nodiscard]] virtual Result<void> seek(SampleTime frame) = 0;
+    // >0: seek do przodu jest przyrostowy i ChannelScopeBank moze synchronizowac kopie porcjami
+    // o tej dlugosci (kazda w osobnym kroku syncStep). 0 = jeden seek do celu.
+    [[nodiscard]] virtual SampleTime maxSyncSeekFrames() const { return 0; }
     virtual void fadeOut() = 0;
     // chnMute (nie 'disable' libvgm - patrz ADR pkt 4).
     virtual void setMute(DeviceId device, MuteMask mask) = 0;

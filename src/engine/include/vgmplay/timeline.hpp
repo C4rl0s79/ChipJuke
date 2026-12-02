@@ -144,4 +144,41 @@ struct PlaybackTimeline {
     return t;
 }
 
+// Os czasu dla modulow trackerowych (libopenmpt). Utwory z jawna petla (loopMs > 0) graja
+// intro + loopCount * loop z wyciszeniem; utwory jednoprzebiegowe szanuja NonLoopEnd (domyslnie Stop
+// z krotka cisza ogonowa na wybrzmienie sampli, albo FadeOut; przy loopCount == 0 powtarzaja bez konca).
+[[nodiscard]] inline PlaybackTimeline computeModuleTimeline(const format::GmeSubtrackInfo& st,
+                                                            std::uint32_t loopCount,
+                                                            std::uint32_t sampleRate,
+                                                            std::uint32_t fadeMs,
+                                                            NonLoopEnd nonLoopEnd,
+                                                            std::uint32_t endSilenceMs,
+                                                            std::uint32_t defaultTrackSeconds) noexcept
+{
+    if (st.loopMs > 0 || loopCount == 0)
+        return computeGmeTimeline(st, loopCount, sampleRate, fadeMs, defaultTrackSeconds);
+
+    PlaybackTimeline t;
+    const std::uint64_t defMs = defaultTrackSeconds > 0
+                                    ? static_cast<std::uint64_t>(defaultTrackSeconds) * 1000ull
+                                    : format::kDefaultGmeDurationMs;
+    const std::uint64_t playMs = st.hasLength && st.durationMs > 0 ? st.durationMs : defMs;
+    const std::uint64_t total = std::max<std::uint64_t>(1, msToFrames(playMs, sampleRate));
+    const std::uint64_t fade = msToFrames(fadeMs, sampleRate);
+    const std::uint64_t silence = msToFrames(endSilenceMs, sampleRate);
+
+    t.introFrames = total;
+    t.loopFrames = 0;
+    t.onePassFrames = total;
+    if (nonLoopEnd == NonLoopEnd::FadeOut) {
+        t.fadeFrames = fade < total ? fade : total;
+        t.fadeStartFrame = total - t.fadeFrames;
+        t.totalFrames = total;
+    } else {
+        t.totalFrames = total + silence;
+    }
+    t.seekLimit = total;
+    return t;
+}
+
 } // namespace vgmplay::engine

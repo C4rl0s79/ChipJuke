@@ -178,7 +178,11 @@ struct Engine::Impl {
 
         TrackInfo ti = std::move(opened).value();
         // Dane z wlasnego skanu i tagi z LoadedTrack nadpisuja przyblizenia dekodera.
-        if (track->isGme() && track->gme && track->subtrack < track->gme->subtracks.size()) {
+        if (track->isModule() && track->gme && track->subtrack < track->gme->subtracks.size()) {
+            const format::GmeSubtrackInfo& st = track->gme->subtracks[track->subtrack];
+            tl = computeModuleTimeline(st, dcfg.loopCount, dcfg.sampleRate, dcfg.fadeMs,
+                                       dcfg.nonLoopEnd, dcfg.endSilenceMs, dcfg.defaultTrackSeconds);
+        } else if ((track->isGme() || track->isSid()) && track->gme && track->subtrack < track->gme->subtracks.size()) {
             format::GmeSubtrackInfo st = track->gme->subtracks[track->subtrack];
             if (!st.hasLength && ti.loopFrames > 0) {
                 st.introMs = ti.introFrames * 1000ull / dcfg.sampleRate;

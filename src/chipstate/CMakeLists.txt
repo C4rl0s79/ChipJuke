@@ -9,12 +9,14 @@ add_library(vgmplay_chipstate STATIC
     dec_pcm.cpp
     dec_psg.cpp
     gme_pattern.cpp
+    mpt_pattern.cpp
     pattern.cpp
+    sid_pattern.cpp
 )
 add_library(vgmplay::chipstate ALIAS vgmplay_chipstate)
 target_include_directories(vgmplay_chipstate PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # Tabela dlugosci komend (src/format/cmdtable.hpp) - wspolna z pre-skanem; tylko naglowek, prywatnie.
 target_include_directories(vgmplay_chipstate PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../format)
 target_link_libraries(vgmplay_chipstate PUBLIC vgmplay::options vgmplay::format)
-target_link_libraries(vgmplay_chipstate PRIVATE gme::gme)
+target_link_libraries(vgmplay_chipstate PRIVATE gme::gme libopenmpt::libopenmpt sidplayfp_static)
 target_compile_definitions(vgmplay_chipstate PRIVATE BLARGG_LITTLE_ENDIAN=1)

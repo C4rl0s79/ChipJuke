@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <b>ChipJuke</b> plays VGM / VGZ and console / computer chiptune formats (NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) on Windows and shows what every channel is doing —<br>
+  <b>ChipJuke</b> plays VGM / VGZ, S98, DRO, GYM, Commodore 64 SID, tracker modules (MOD, XM, S3M, IT, ...) and console / computer chiptune formats (NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) on Windows and shows what every channel is doing —<br>
   real notes read from the chip registers, an oscilloscope per channel, mute / solo — fully playable with a gamepad.
 </p>
 
@@ -52,12 +52,12 @@ Get **`ChipJuke-<version>-win64.zip`** from the [Releases](https://github.com/C4
 
 1. *(optional)* Verify it in PowerShell: `Get-FileHash ChipJuke-<version>-win64.zip -Algorithm SHA256` must match `SHA256SUMS.txt`.
 2. Extract the ZIP anywhere (for example `D:\Tools\ChipJuke`).
-3. Run `ChipJuke.exe` and drop a `.vgm` / `.vgz` / `.nsf` / `.nsfe` / `.spc` / `.gbs` / `.hes` / `.ay` / `.kss` / `.sap` file or a whole folder onto the window.
+3. Run `ChipJuke.exe` and drop a `.vgm` / `.vgz` / `.s98` / `.dro` / `.gym` / `.sid` / `.mod` / `.xm` / `.s3m` / `.it` / `.nsf` / `.nsfe` / `.spc` / `.gbs` / `.hes` / `.ay` / `.kss` / `.sap` file or a whole folder onto the window.
 
 **Requirements:** Windows 10 22H2 or newer (x64), a Direct3D 11 GPU driver and an audio output. Nothing to install —
 no DLLs, no Visual C++ redistributable. To uninstall, delete the folder (and `%APPDATA%\ChipJuke`, if it was created).
 
-The current version is **1.0.0**. Please report problems in
+The current version is **1.1.0**. Please report problems in
 [Issues](https://github.com/C4rl0s79/ChipJuke/issues).
 
 ## Features
@@ -92,7 +92,7 @@ put your own copy next to `ChipJuke.exe` or next to the track. Without it the In
 instruments are silent.
 
 ### Playback
-- VGM / VGZ files (`libvgm`) and console / computer chiptune formats (`libgme`): **NSF**, **NSFE**, **SPC**, **GBS**, **HES**, **AY**, **KSS**, **SAP** (including `.gz`).
+- VGM / VGZ, S98, DRO and GYM files (`libvgm`), Commodore 64 **SID** (PSID / RSID v1–v4, up to 3 SID chips, `libsidplayfp`), tracker modules (**MOD**, **XM**, **S3M**, **IT**, **MPTM** and ~40 more, `libopenmpt`) and console / computer chiptune formats (`libgme`): **NSF**, **NSFE**, **SPC**, **GBS**, **HES**, **AY**, **KSS**, **SAP** (including `.gz`).
 - Loops twice by default with a 1 s fade-out; tunes without a loop end cleanly without a fade.
 - Audio through WASAPI (miniaudio) with output device selection; the player falls back to the default device if the
   chosen one disappears.
@@ -101,7 +101,7 @@ instruments are silent.
 ### Playlists and files
 - Several named playlists, M3U / M3U8 import and export, drag & drop of files and folders.
 - Multi-track chiptune files (**NSF**, **NSFE**, **GBS**, **HES**, **AY**, **KSS**, **SAP**) automatically expand into individual subtrack entries (`path#track` in M3U and playlist JSON).
-- Folders are scanned in the background (`.vgm`, `.vgz`, `.nsf`, `.nsfe`, `.spc`, `.gbs`, `.hes`, `.ay`, `.kss`, `.sap`, plus `.gz` variants); titles and lengths fill in as files are read.
+- Folders are scanned in the background (`.vgm`, `.vgz`, `.s98`, `.dro`, `.gym`, `.sid`, tracker module extensions, `.nsf`, `.nsfe`, `.spc`, `.gbs`, `.hes`, `.ay`, `.kss`, `.sap`, plus `.gz` variants); titles and lengths fill in as files are read.
 - Built-in file browser for the gamepad: drives, recent folders, multi-select, "add this folder", M3U export without typing.
 - Settings, playlists and the last tune / position are restored on the next start.
 
@@ -233,6 +233,10 @@ exact commit it was built from.
 - **[Game_Music_Emu (`libgme`)](https://github.com/libgme/game-music-emu)** by Shay Green, Michael Pyne and contributors
   (LGPL-2.1-or-later, plus Mitsutaka Okazaki's `emu2413` under MIT; used under GPL-2.0-only compatibility, LGPL 2.1 §3) —
   emulation and playback of NSF, NSFE, SPC, GBS, HES, AY, KSS and SAP formats, built statically into `ChipJuke.exe`.
+- **[libsidplayfp](https://github.com/libsidplayfp/libsidplayfp)** and **[libresidfp](https://github.com/libsidplayfp/libresidfp)**
+  (GPL-2.0-or-later) — Commodore 64 and SID chip emulation.
+- **[libopenmpt](https://lib.openmpt.org)** (BSD-3-Clause) with mpg123 (LGPL-2.1), libogg and libvorbis (BSD-3-Clause) —
+  tracker module playback.
 - [SDL3](https://libsdl.org), [Dear ImGui](https://github.com/ocornut/imgui), [miniaudio](https://miniaud.io),
   [zlib](https://zlib.net), [nlohmann/json](https://github.com/nlohmann/json), and the
   [BIZ UD Gothic](https://github.com/googlefonts/morisawa-biz-ud-gothic) font (SIL OFL 1.1).
