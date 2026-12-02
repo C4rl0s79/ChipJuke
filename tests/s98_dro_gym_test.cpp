@@ -535,6 +535,30 @@ TEST_CASE("format: pre-walidacja odrzuca uszkodzone pliki S98, DRO i GYM")
         CHECK(r.error().code == ErrorCode::BadCommandStream);
     }
 
+    SUBCASE("S98 v2: tablica urzadzen ograniczona do 16 wpisow (jak v3)")
+    {
+        auto makeV2 = [](std::uint32_t devCount) {
+            const std::size_t dataOfs = 0x20 + (static_cast<std::size_t>(devCount) + 1u) * 0x10u;
+            Bytes f(dataOfs + 1, 0);
+            std::memcpy(f.data(), "S982", 4);
+            putLe32(f, 0x04, 10);
+            putLe32(f, 0x08, 1000);
+            putLe32(f, 0x14, static_cast<std::uint32_t>(dataOfs));
+            for (std::uint32_t i = 0; i < devCount; ++i) {
+                putLe32(f, 0x20 + i * 0x10u, 6);           // YM2413
+                putLe32(f, 0x24 + i * 0x10u, 3579545u);
+            }
+            f[dataOfs] = 0xFD; // koniec danych
+            return f;
+        };
+        auto r17 = format::parseLibvgmExtra(makeV2(17));
+        REQUIRE_FALSE(r17.ok());
+        CHECK(r17.error().code == ErrorCode::LimitExceeded);
+        CHECK(r17.error().message.find("too many S98 devices") != std::string::npos);
+        auto r1 = format::parseLibvgmExtra(makeV2(1));
+        CHECK(r1.ok());
+    }
+
     SUBCASE("S98 v3: zbyt wiele urzadzen (> 16)")
     {
         Bytes bad = makeSyntheticS98();

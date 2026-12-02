@@ -252,11 +252,11 @@ Result<LibvgmExtraInfo> parseS98(std::span<const std::uint8_t> f, const Limits& 
     if (ver == 2) {
         std::size_t pos = 0x20;
         for (std::size_t n = 0; ; ++n, pos += 0x10) {
-            if (n > 16) return makeError(ErrorCode::LimitExceeded, "too many S98 devices", pos);
             if (pos + 0x10 > f.size())
                 return makeError(ErrorCode::Truncated, "unterminated S98 v2 device table", pos);
             const std::uint32_t dt = detail::rd32(&f[pos]);
             if (dt == 0) { minDataOfs = pos + 0x10; break; }
+            if (n >= 16) return makeError(ErrorCode::LimitExceeded, "too many S98 devices", pos); // jak v3: maks. 16
             rawDevs.push_back({dt, detail::rd32(&f[pos + 0x04])});
         }
     } else if (ver == 3) {

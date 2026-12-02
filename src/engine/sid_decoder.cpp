@@ -57,15 +57,24 @@ public:
         m_accessClk = 0;
         std::memset(shadow_, 0, sizeof(shadow_));
         shadow_[0x18] = volume;
-        heldVol_ = static_cast<std::uint8_t>(volume & 0x0Fu);
+        slowVol_ = prevSlowVol_ = static_cast<std::uint8_t>(volume & 0x0Fu);
+        haveVolWrite_ = false;
         sid_.reset();
         sid_.write(0x18, volume);
+        // Po resecie cien startuje z tego samego stanu bez kopiowania (restoreState przelicza tablice FIR).
+        ref_.reset();
+        ref_.write(0x18, volume);
+        refActive_ = (voiceMask_ & 0x04u) != 0;
         applyVoiceMask(voiceMask_);
     }
 
     std::uint8_t read(uint_least8_t addr) override
     {
         clock();
+        const std::uint8_t reg = static_cast<std::uint8_t>(addr & 0x1Fu);
+        // OSC3 / ENV3 przy wyciszonym glosie 3 z ukladu-cienia: utwor czytajacy je jako zrodlo losowosci
+        // lub modulacji gra wtedy tak samo jak bez wyciszenia.
+        if (refActive_ && (reg == 0x1B || reg == 0x1C)) return ref_.read(reg);
         return sid_.read(addr);
     }
 
@@ -74,6 +83,7 @@ public:
         clock();
         const std::uint8_t reg = static_cast<std::uint8_t>(addr & 0x1Fu);
         shadow_[reg] = data;
+        if (refActive_) ref_.write(reg, data);
 
         if (reg == 0x04 || reg == 0x0B || reg == 0x12) {
             const unsigned v = reg / 7u;
@@ -89,12 +99,21 @@ public:
                 return;
             }
         } else if (reg == 0x18) {
-            if ((voiceMask_ & 0x08u) != 0) {
-                // Kanal 3 ("Digi"): zamrozenie dolnych 4 bitow glosnosci wycisza sample $D418 bez gaszenia glosow 1-3.
-                sid_.write(0x18, static_cast<std::uint8_t>((data & 0xF0u) | heldVol_));
+            // Probki Digi to szybkie zapisy $D418 (kilka kHz); rzadkie zapisy to zwykle zmiany glosnosci
+            // (np. wyciszanie utworu), ktore przechodza bez zmian takze przy wyciszonym kanale Digi.
+            const libsidplayfp::event_clock_t now = eventScheduler->getTime(libsidplayfp::EVENT_CLOCK_PHI1);
+            const bool sampleWrite = haveVolWrite_ && (now - lastVolClk_) < kDigiWriteGapCycles;
+            haveVolWrite_ = true;
+            lastVolClk_ = now;
+            if (!sampleWrite) {
+                prevSlowVol_ = slowVol_;
+                slowVol_ = static_cast<std::uint8_t>(data & 0x0Fu);
+            } else if ((voiceMask_ & 0x08u) != 0) {
+                // Poprzedni "rzadki" zapis byl juz pierwsza probka serii, wiec glosnosc bierzemy sprzed niego.
+                const std::uint8_t held = prevSlowVol_ != 0 ? prevSlowVol_ : 0x0Fu;
+                sid_.write(0x18, static_cast<std::uint8_t>((data & 0xF0u) | held));
                 return;
             }
-            heldVol_ = static_cast<std::uint8_t>(data & 0x0Fu);
         }
         sid_.write(reg, data);
     }
@@ -105,6 +124,19 @@ public:
             eventScheduler->getTime(libsidplayfp::EVENT_CLOCK_PHI1) - m_accessClk;
         if (cycles <= 0) return;
         m_accessClk += cycles;
+        if (refActive_) ref_.clockDigital(static_cast<unsigned int>(cycles));
+
+        if (fastForward_) {
+            // Przewijanie: tylko czesc cyfrowa (bez filtra i resamplera), cisza w liczbie probek z proporcji
+            // zegarow. Wszystkie uklady licza tak samo, wiec Player::play dostaje rowne bufory.
+            sid_.clockDigital(static_cast<unsigned int>(cycles));
+            ffAcc_ += static_cast<double>(cycles);
+            const int n = static_cast<int>(ffAcc_ / cyclesPerSample_);
+            ffAcc_ -= static_cast<double>(n) * cyclesPerSample_;
+            if (n > 0) std::memset(m_buffer + m_bufferpos, 0, static_cast<std::size_t>(n) * sizeof(short));
+            m_bufferpos += n;
+            return;
+        }
 
         if (frozen_ || (voiceMask_ & 0x0Fu) == 0x0Fu) {
             // Pelna cisza ukladu: taktujemy czesc cyfrowa (OSC3/ENV3 dla C64) i wytwarzamy dokladnie tyle
@@ -126,6 +158,7 @@ public:
             m_error = ERR_UNSUPPORTED_FREQ;
             return;
         }
+        cyclesPerSample_ = static_cast<double>(systemclock) / static_cast<double>(freq);
         delete[] m_buffer;
         const int bufSize = static_cast<int>(std::ceil((freq / 1000.0f) * 25.0f)) + 64;
         m_buffer = new short[static_cast<std::size_t>(bufSize)]();
@@ -136,9 +169,11 @@ public:
     {
         if (m == SidConfig::MOS8580) {
             sid_.setChipModel(reSIDfp::CSG8580);
+            ref_.setChipModel(reSIDfp::CSG8580);
             sid_.input(digiboost ? -32768 : 0);
         } else {
             sid_.setChipModel(reSIDfp::MOS6581);
+            ref_.setChipModel(reSIDfp::MOS6581);
             sid_.input(0);
         }
         sid_.noiseLevel(0); // brak sztucznego szumu tla, zeby wyciszone kanaly mialy zerowe RMS
@@ -147,6 +182,21 @@ public:
 
     void applyVoiceMask(std::uint8_t mask) noexcept
     {
+        const bool voice3Muted = (mask & 0x04u) != 0;
+        if (voice3Muted && !refActive_) {
+            // Stan sprzed wyciszenia (zapis/odczyt stanu reSIDfp) - cien dalej liczy OSC3/ENV3 bez maskowania.
+            try {
+                std::vector<char> st(static_cast<std::size_t>(sid_.stateSize()));
+                const int n = sid_.saveState(st.data(), static_cast<int>(st.size()));
+                ref_.restoreState(st.data(), n);
+                refActive_ = true;
+            } catch (...) {
+                refActive_ = false; // bez cienia: OSC3/ENV3 jak w libsidplayfp (z wyciszonego ukladu)
+            }
+        } else if (!voice3Muted) {
+            refActive_ = false;
+        }
+
         voiceMask_ = static_cast<std::uint8_t>(mask & 0x0Fu);
         for (unsigned v = 0; v < 3; ++v) {
             const std::uint8_t ctrlReg = static_cast<std::uint8_t>(v * 7u + 4u);
@@ -159,22 +209,36 @@ public:
                 sid_.write(ctrlReg, shadow_[ctrlReg]);
             }
         }
-        if ((voiceMask_ & 0x08u) != 0) {
-            heldVol_ = (shadow_[0x18] & 0x0Fu) != 0 ? static_cast<std::uint8_t>(shadow_[0x18] & 0x0Fu) : 0x0Fu;
-            sid_.write(0x18, static_cast<std::uint8_t>((shadow_[0x18] & 0xF0u) | heldVol_));
-        } else {
-            sid_.write(0x18, shadow_[0x18]);
-        }
+        // Glosnosc zawsze ostatnia zapisana; trwajaca seria probek Digi poprawi ja przy nastepnym zapisie.
+        sid_.write(0x18, shadow_[0x18]);
     }
 
     void setFrozen(bool f) noexcept { frozen_ = f; }
 
+    void setFastForward(bool on) noexcept
+    {
+        fastForward_ = on;
+        ffAcc_ = 0.0;
+    }
+
 private:
+    // Odstep zapisow $D418 ponizej ~2 ms (500 Hz) traktujemy jako probki Digi; zmiany glosnosci
+    // (takze w odtwarzaczach multispeed do 8x) sa rzadsze.
+    static constexpr libsidplayfp::event_clock_t kDigiWriteGapCycles = 2000;
+
     reSIDfp::residfp sid_;
+    reSIDfp::residfp ref_;          // cien do odczytu OSC3/ENV3, aktywny tylko przy wyciszonym glosie 3
     std::uint8_t shadow_[32] = {};
     std::uint8_t voiceMask_ = 0;
-    std::uint8_t heldVol_ = 0x0F;
+    std::uint8_t slowVol_ = 0x0F;     // glosnosc z ostatniego rzadkiego zapisu $D418
+    std::uint8_t prevSlowVol_ = 0x0F; // ... i z poprzedniego
+    libsidplayfp::event_clock_t lastVolClk_ = 0;
+    bool haveVolWrite_ = false;
+    bool refActive_ = false;
     bool frozen_ = false;
+    bool fastForward_ = false;
+    double cyclesPerSample_ = 22.3;
+    double ffAcc_ = 0.0;
 };
 
 class MuteAwareSidBuilder final : public sidbuilder {
@@ -324,32 +388,36 @@ public:
             return makeError(ErrorCode::InvalidArgument, "seek() before start()");
         try {
             const SampleTime target = tl_.infinite ? frame : std::min(frame, tl_.totalFrames);
-            if (!player_->reset())
-                return makeError(ErrorCode::DecoderFailure, std::string("libsidplayfp reset failed: ") + player_->error());
-            player_->buffers(sidBufs_);
-            fifoHead_ = 0;
-            fifoL_.clear();
-            fifoR_.clear();
-            halted_ = false;
+            SampleTime cur = 0;
+            if (target >= pos_) {
+                // Do przodu: bez resetu C64, najpierw zuzywamy probki juz policzone w FIFO.
+                const std::size_t fromFifo =
+                    static_cast<std::size_t>(std::min<SampleTime>(target - pos_, fifoAvailable()));
+                fifoHead_ += fromFifo;
+                compactFifoIfNeeded();
+                cur = pos_ + fromFifo;
+            } else {
+                if (!player_->reset())
+                    return makeError(ErrorCode::DecoderFailure, std::string("libsidplayfp reset failed: ") + player_->error());
+                player_->buffers(sidBufs_);
+                fifoHead_ = 0;
+                fifoL_.clear();
+                fifoR_.clear();
+                halted_ = false;
+                for (std::size_t i = 0; i < sidCount_; ++i) applySidState(i);
+            }
 
-            // Szybki przebieg do zadanej probki przy zamrozonym torze analogowym, z odblokowaniem na koncu
+            // Szybki przebieg do zadanej probki bez toru analogowego (clockDigital), z pelna emulacja
             // ~2048 probek przed celem dla ustabilizowania filtra analogowego reSIDfp.
             const SampleTime warmFrames = 2048;
             const SampleTime fastUntil = target > warmFrames ? (target - warmFrames) : 0;
 
-            if (fastUntil > 0) {
-                for (std::size_t i = 0; i < sidCount_; ++i) {
-                    if (auto* e = builder_->emuAt(i)) e->setFrozen(true);
-                }
-            } else {
-                for (std::size_t i = 0; i < sidCount_; ++i) applySidState(i);
-            }
+            bool unfroze = cur >= fastUntil;
+            setFastForwardAll(!unfroze);
 
-            SampleTime cur = 0;
-            bool unfroze = (fastUntil == 0);
             while (cur < target && !halted_) {
                 if (!unfroze && cur >= fastUntil) {
-                    for (std::size_t i = 0; i < sidCount_; ++i) applySidState(i);
+                    setFastForwardAll(false);
                     unfroze = true;
                 }
                 const int produced = player_->play(kCyclesPerStep);
@@ -364,24 +432,33 @@ public:
                 }
                 cur = std::min(nextCur, target);
             }
-            if (!unfroze) {
-                for (std::size_t i = 0; i < sidCount_; ++i) applySidState(i);
-            }
+            if (!unfroze) setFastForwardAll(false);
 
             pos_ = target;
             ended_ = (!tl_.infinite && pos_ >= tl_.totalFrames);
-            fadeOverrideStart_.reset();
             return {};
         } catch (const std::bad_alloc&) {
+            setFastForwardAll(false);
             return makeError(ErrorCode::OutOfMemory, "out of memory in SidDecoder::seek");
         } catch (const std::exception& e) {
+            setFastForwardAll(false);
             return makeError(ErrorCode::DecoderFailure, std::string("exception in SidDecoder::seek: ") + e.what());
         }
     }
 
+    // Kopie oscyloskopow przewijaja sie porcjami po 1 s (seek do przodu jest przyrostowy), zeby nie
+    // blokowac watku silnika na sekundy przy dalekiej pozycji.
+    SampleTime maxSyncSeekFrames() const override { return cfg_.sampleRate; }
+
     void fadeOut() override
     {
-        if (started_ && !fadeOverrideStart_) fadeOverrideStart_ = pos_;
+        // Jak GmeDecoder: wyciszenie konczy utwor (takze przy nieskonczonej petli).
+        if (!started_ || ended_) return;
+        const std::uint64_t fade = msToFrames(cfg_.fadeMs, cfg_.sampleRate);
+        tl_.infinite = false;
+        tl_.fadeStartFrame = pos_;
+        tl_.fadeFrames = fade;
+        tl_.totalFrames = pos_ + fade;
     }
 
     void setMute(DeviceId device, MuteMask mask) override
@@ -431,7 +508,6 @@ private:
         ended_ = false;
         halted_ = false;
         pos_ = 0;
-        fadeOverrideStart_.reset();
         lastError_.clear();
     }
 
@@ -449,6 +525,14 @@ private:
         }
     }
 
+    void setFastForwardAll(bool on) noexcept
+    {
+        if (!builder_) return;
+        for (std::size_t i = 0; i < sidCount_; ++i) {
+            if (auto* e = builder_->emuAt(i)) e->setFastForward(on);
+        }
+    }
+
     void applySidState(std::size_t idx) noexcept
     {
         if (!builder_) return;
@@ -460,15 +544,6 @@ private:
 
     [[nodiscard]] float envelopeGain(SampleTime frame) const noexcept
     {
-        if (fadeOverrideStart_) {
-            const std::uint64_t ff =
-                std::max<std::uint64_t>(1, static_cast<std::uint64_t>(cfg_.sampleRate) * cfg_.fadeMs / 1000u);
-            if (frame < *fadeOverrideStart_) return 1.0f;
-            const std::uint64_t into = frame - *fadeOverrideStart_;
-            if (into >= ff) return 0.0f;
-            const float rem = static_cast<float>(ff - into) / static_cast<float>(ff);
-            return rem * rem;
-        }
         if (tl_.infinite || tl_.fadeFrames == 0 || frame < tl_.fadeStartFrame) return 1.0f;
         const std::uint64_t into = frame - tl_.fadeStartFrame;
         if (into >= tl_.fadeFrames) return 0.0f;
@@ -617,7 +692,6 @@ private:
     std::vector<float> fifoR_;
     std::size_t fifoHead_ = 0;
     SampleTime pos_ = 0;
-    std::optional<SampleTime> fadeOverrideStart_;
     std::string lastError_;
     bool started_ = false;
     bool ended_ = false;

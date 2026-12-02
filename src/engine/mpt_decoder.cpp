@@ -180,7 +180,9 @@ public:
                 if (tl_.loopFrames > 0 && target >= tl_.introFrames) {
                     effective = tl_.introFrames + (target - tl_.introFrames) % tl_.loopFrames;
                 } else if (tl_.onePassFrames > 0 && target > tl_.onePassFrames) {
-                    effective = tl_.onePassFrames;
+                    // Utwor bez jawnej petli, ale powtarzany w calosci (play.at_end = continue): zawijamy
+                    // jak w galezi petli, zeby pozycja libopenmpt zgadzala sie z pos_.
+                    effective = repeatsModule() ? target % tl_.onePassFrames : tl_.onePassFrames;
                 }
                 const double sec = static_cast<double>(effective) / static_cast<double>(cfg_.sampleRate);
                 (void)mod_->set_position_seconds(sec);
@@ -257,10 +259,15 @@ private:
         lastError_.clear();
     }
 
+    [[nodiscard]] bool repeatsModule() const noexcept
+    {
+        return tl_.infinite || subInfo_.loopMs > 0 || cfg_.loopCount == 0;
+    }
+
     void configureSubsongAndLoop()
     {
         mod_->select_subsong(static_cast<std::int32_t>(cfg_.subtrack));
-        const bool loopModule = tl_.infinite || subInfo_.loopMs > 0 || cfg_.loopCount == 0;
+        const bool loopModule = repeatsModule();
         mod_->set_repeat_count(loopModule ? -1 : 0);
         mod_->ctl_set_text("play.at_end", loopModule ? "continue" : "stop");
     }

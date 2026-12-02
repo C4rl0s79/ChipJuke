@@ -119,6 +119,18 @@ bool ChannelScopeBank::syncOne(Stream& s, SampleTime pos)
             for (std::size_t d = 0; d < deviceCount_; ++d)
                 if (d != s.desc.deviceIdx) s.dec->setDeviceFrozen(static_cast<DeviceId>(d), true);
         }
+        if (const SampleTime step = s.dec->maxSyncSeekFrames(); step > 0) {
+            SampleTime have = s.dec->positionFrames();
+            if (pos < have) {
+                if (!s.dec->seek(0).ok()) return false;
+                have = 0;
+            }
+            if (pos - have > step) {
+                // Postep bez synchronizacji: kolejna porcja w nastepnym kroku syncStep.
+                if (!s.dec->seek(have + step).ok()) return false;
+                return true;
+            }
+        }
         if (!fresh || pos > 0) {
             if (!s.dec->seek(pos).ok()) return false;
         }

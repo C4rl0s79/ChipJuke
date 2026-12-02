@@ -11,6 +11,14 @@ Pre-release suffixes (`-rc1`) are stored in `VGMPLAY_VERSION_SUFFIX` in `CMakeLi
 - NIE dotyka: logiki dekoderów i walidatorów (przegląd nie znalazł błędu wymagającego zmiany), PSF/xSF (etap 4,
   bez kodu), katalogu `System.Collections.Hashtable/` (artefakt lokalny, poza commitem).
 
+### Plan: poprawki z code review PR #6
+- Zmienia: `sid_decoder.cpp` (fadeOut jak w GME, cień reSIDfp dla OSC3/ENV3 przy wyciszonym głosie 3, wykrywanie
+  szybkich zapisów próbek `$D418` przy wyciszonym Digi, przewijanie przez `clockDigital()` i przyrostowo do przodu),
+  `IDecoder::maxSyncSeekFrames()` + `ChannelScopeBank::syncOne` (synchronizacja kopii porcjami), zawijanie seeka
+  w `mpt_decoder.cpp`, limit 16 urządzeń S98 v2; testy regresji do każdej poprawki.
+- NIE dotyka: dekoderów VGM i GME (domyślne `maxSyncSeekFrames() == 0` zostawia ich synchronizację bez zmian),
+  pojedynczego seeka głównego dekodera SID wstecz (nadal emulacja od początku, ~2 s na 120 s utworu).
+
 ### Added
 - **Tracker modules** via libopenmpt 0.8.7 (MOD, XM, S3M, IT, MPTM and ~40 other formats, also `.gz`):
   per-channel mute/solo, Amiga filter, pattern view with notes, instruments, volume, effects and `===`.
@@ -21,6 +29,16 @@ Pre-release suffixes (`-rc1`) are stored in `VGMPLAY_VERSION_SUFFIX` in `CMakeLi
 
 ### Fixed
 - VGM/S98/DRO/GYM: muted channels started playing again after seeking.
+- SID (code review of PR #6): *fade out* now ends the track instead of playing silence (also with endless looping);
+  muting voice 3 no longer changes OSC3/ENV3 as read by the tune (a shadow reSIDfp chip answers those reads), so
+  solo and channel scopes match normal playback; muting Digi no longer blocks the tune's own volume changes
+  (only fast `$D418` sample writes are held); seeking fast-forwards with `clockDigital()` (no filter or resampler)
+  up to ~46 ms before the target (120 s: 4.8 s -> 2.1 s), seeking forward continues from the current position
+  without resetting the C64, and channel-scope copies catch up in 1 s steps (`IDecoder::maxSyncSeekFrames()`)
+  instead of blocking the engine thread for seconds per copy.
+- Tracker modules: with endless looping, seeking past the end of a module without an explicit loop now wraps
+  to the matching position instead of the end.
+- S98 v2: the device table is limited to 16 entries, as in v3.
 
 ## [1.0.0] - 2026-11-30
 

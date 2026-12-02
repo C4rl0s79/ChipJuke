@@ -1,6 +1,7 @@
 // Testy jednostkowe i integracyjne obslugi modulow trackerowych (libopenmpt: MOD, XM i pokrewne).
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -448,4 +449,42 @@ TEST_CASE("app/mpt: AppController laduje plik XM z dysku, buduje wzorzec i mapuj
     const auto colMap = ui::mapPatternColumns(ctrl.view().info->layout, ctrl.view().pattern.get());
     REQUIRE(colMap.size() == 4);
     for (int i = 0; i < 4; ++i) CHECK(colMap[static_cast<std::size_t>(i)] == i);
+}
+
+TEST_CASE("engine/mpt: petla bez konca bez jawnego skoku - seek za koniec zawija pozycje")
+{
+    const Bytes mod = makeSyntheticMod("Wrap Test");
+    DecoderConfig cfg;
+    cfg.sampleRate = 48000;
+    cfg.loopCount = 0; // bez konca, modul powtarzany w calosci
+
+    auto openAt = [&](SampleTime pos, SampleTime& onePass) {
+        auto dec = engine::makeMptDecoder();
+        auto info = dec->open(mod, cfg);
+        REQUIRE(info.ok());
+        onePass = info.value().totalFrames;
+        REQUIRE(dec->start().ok());
+        if (pos > 0) REQUIRE(dec->seek(pos).ok());
+        std::vector<float> all;
+        std::vector<float> pcm(2u * 512u);
+        for (int i = 0; i < 8; ++i) {
+            const RenderResult r = dec->render(pcm.data(), 512, nullptr);
+            REQUIRE(r.frames == 512);
+            all.insert(all.end(), pcm.begin(), pcm.end());
+        }
+        return all;
+    };
+
+    SampleTime onePass = 0;
+    (void)openAt(0, onePass);
+    REQUIRE(onePass > 20000);
+    const SampleTime inside = 9600; // 0,2 s
+    SampleTime dummy = 0;
+    const auto direct = openAt(inside, dummy);
+    const auto wrapped = openAt(onePass + inside, dummy);
+    double maxDiff = 0.0;
+    for (std::size_t i = 0; i < direct.size(); ++i)
+        maxDiff = std::max(maxDiff, static_cast<double>(std::fabs(direct[i] - wrapped[i])));
+    CHECK(rmsOf(direct) > 0.01);
+    CHECK(maxDiff < 1e-3);
 }

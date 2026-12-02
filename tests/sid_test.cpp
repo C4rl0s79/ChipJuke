@@ -1,8 +1,10 @@
 // Testy jednostkowe i integracyjne obslugi Commodore 64 SID (PSID / RSID v1..v4, 1SID / 2SID).
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <memory>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -447,4 +449,210 @@ TEST_CASE("app/sid: AppController laduje wielosciezkowy plik SID i mapuje kolumn
         for (int i = 0; i < 4; ++i) CHECK(colMap[static_cast<std::size_t>(i)] == i);
     }
     fs::remove_all(tmpDir, ec);
+}
+
+namespace {
+
+// PSID v2 z jednym utworem: kod 6502 ladowany pod $1000 (init = $1000, play = $1040).
+Bytes makePsidFromCode(const Bytes& init, const Bytes& play)
+{
+    REQUIRE(init.size() <= 0x40);
+    Bytes ram(0x80, 0x60); // RTS jako wypelnienie
+    std::memcpy(ram.data(), init.data(), init.size());
+    std::memcpy(ram.data() + 0x40, play.data(), play.size());
+
+    Bytes out(0x7C + 2 + ram.size(), 0);
+    std::memcpy(out.data(), "PSID", 4);
+    putBe16(out, 0x04, 2);
+    putBe16(out, 0x06, 0x007C);
+    putBe16(out, 0x08, 0x0000);
+    putBe16(out, 0x0A, 0x1000);
+    putBe16(out, 0x0C, 0x1040);
+    putBe16(out, 0x0E, 1);
+    putBe16(out, 0x10, 1);
+    putBe16(out, 0x76, 0x0024u); // PAL, CSG8580 (bez przeciekow DAC 6581, ktore zaciemniaja porownania)
+    out[0x7C] = 0x00;
+    out[0x7D] = 0x10;
+    std::memcpy(&out[0x7E], ram.data(), ram.size());
+    return out;
+}
+
+double rmsOf(const std::vector<float>& pcm)
+{
+    if (pcm.empty()) return 0.0;
+    double sum = 0.0;
+    for (float v : pcm) sum += static_cast<double>(v) * static_cast<double>(v);
+    return std::sqrt(sum / static_cast<double>(pcm.size()));
+}
+
+std::vector<float> renderAll(IDecoder& dec, std::uint32_t frames)
+{
+    std::vector<float> all;
+    std::vector<float> pcm(512 * 2, 0.0f);
+    std::uint32_t got = 0;
+    while (got < frames) {
+        const auto rr = dec.render(pcm.data(), std::min<std::uint32_t>(512, frames - got), nullptr);
+        all.insert(all.end(), pcm.begin(), pcm.begin() + static_cast<std::ptrdiff_t>(rr.frames * 2u));
+        got += rr.frames;
+        if (rr.ended || rr.frames == 0) break;
+    }
+    return all;
+}
+
+std::unique_ptr<IDecoder> openSid(const Bytes& sid, std::uint32_t loopCount = 2)
+{
+    DecoderConfig cfg;
+    cfg.sampleRate = 44100;
+    cfg.defaultTrackSeconds = 300;
+    cfg.fadeMs = 100;
+    cfg.loopCount = loopCount;
+    auto dec = engine::makeSidDecoder();
+    REQUIRE(dec->open(sid, cfg).ok());
+    REQUIRE(dec->start().ok());
+    return dec;
+}
+
+} // namespace
+
+TEST_CASE("SID: fadeOut konczy utwor takze przy petli bez konca")
+{
+    auto dec = openSid(makeSyntheticPsid(false), 0);
+    (void)renderAll(*dec, 4410);
+    dec->fadeOut();
+    const auto rest = renderAll(*dec, 44100 * 10);
+    // 100 ms wyciszenia = 4410 klatek, potem koniec (wczesniej render gral cisze bez konca).
+    CHECK(rest.size() / 2u <= 4410u);
+    std::vector<float> pcm(64, 0.0f);
+    CHECK(dec->render(pcm.data(), 32, nullptr).ended);
+}
+
+TEST_CASE("SID: wyciszony glos 3 nie zmienia odczytu OSC3 przez utwor")
+{
+    // Glos 1: pila z czestotliwoscia (bajt wyzszy) brana co ramke z OSC3 ($D41B).
+    // Glos 3: szum bez obwiedni (cichy), sluzy tylko jako zrodlo liczb losowych.
+    const Bytes init{
+        0xA9, 0x0F, 0x8D, 0x18, 0xD4, // LDA #$0F, STA $D418
+        0xA9, 0x00, 0x8D, 0x05, 0xD4, // LDA #$00, STA $D405 (AD glosu 1)
+        0xA9, 0xF0, 0x8D, 0x06, 0xD4, // LDA #$F0, STA $D406 (SR glosu 1)
+        0xA9, 0x21, 0x8D, 0x04, 0xD4, // LDA #$21, STA $D404 (pila + gate)
+        0xA9, 0xFF, 0x8D, 0x0E, 0xD4, // LDA #$FF, STA $D40E
+        0x8D, 0x0F, 0xD4,             // STA $D40F (czestotliwosc glosu 3)
+        0xA9, 0x80, 0x8D, 0x12, 0xD4, // LDA #$80, STA $D412 (szum, gate off)
+        0x60,
+    };
+    const Bytes play{
+        0xAD, 0x1B, 0xD4, // LDA $D41B (OSC3)
+        0x8D, 0x01, 0xD4, // STA $D401
+        0x60,
+    };
+    const Bytes sid = makePsidFromCode(init, play);
+
+    auto plain = openSid(sid);
+    auto soloV1 = openSid(sid);
+    MuteMask m;
+    m.main = 0x0Eu; // wyciszone glosy 2, 3 i Digi - slychac tylko glos 1
+    soloV1->setMute(0, m);
+
+    const auto a = renderAll(*plain, 44100);
+    const auto b = renderAll(*soloV1, 44100);
+    REQUIRE(a.size() == b.size());
+    std::vector<float> diff(a.size());
+    for (std::size_t i = 0; i < a.size(); ++i) diff[i] = a[i] - b[i];
+    // Bez cienia OSC3 glos 1 dostaje stala czestotliwosc i roznica jest rzedu samego sygnalu.
+    CHECK(rmsOf(a) > 0.01);
+    CHECK(rmsOf(diff) < 0.02 * rmsOf(a));
+}
+
+TEST_CASE("SID: wyciszony kanal Digi przepuszcza rzadkie zmiany glosnosci")
+{
+    // Glos 1 gra pile; po 25 ramkach utwor ustawia glosnosc 0 jednym zapisem $D418.
+    const Bytes init{
+        0xA9, 0x0F, 0x8D, 0x18, 0xD4, // LDA #$0F, STA $D418
+        0xA9, 0x00, 0x8D, 0x05, 0xD4, // AD glosu 1
+        0xA9, 0xF0, 0x8D, 0x06, 0xD4, // SR glosu 1
+        0xA9, 0x1D, 0x8D, 0x01, 0xD4, // czestotliwosc (bajt wyzszy)
+        0xA9, 0x21, 0x8D, 0x04, 0xD4, // pila + gate
+        0xA9, 0x00, 0x8D, 0xF1, 0x10, // licznik ramek = 0
+        0x60,
+    };
+    const Bytes play{
+        0xEE, 0xF1, 0x10, // INC $10F1
+        0xAD, 0xF1, 0x10, // LDA $10F1
+        0xC9, 0x19,       // CMP #25
+        0xD0, 0x05,       // BNE +5 (RTS)
+        0xA9, 0x00,       // LDA #$00
+        0x8D, 0x18, 0xD4, // STA $D418
+        0x60,
+    };
+    const Bytes sid = makePsidFromCode(init, play);
+    auto quietAfter = [&](bool muteDigi, double& loudRms) {
+        auto dec = openSid(sid);
+        if (muteDigi) {
+            MuteMask m;
+            m.main = 0x08u; // tylko Digi
+            dec->setMute(0, m);
+        }
+        loudRms = rmsOf(renderAll(*dec, 22050)); // 0.5 s = 25 ramek PAL
+        (void)renderAll(*dec, 4410);             // przejscie
+        return rmsOf(renderAll(*dec, 22050));
+    };
+    double loudPlain = 0.0;
+    double loudMuted = 0.0;
+    const double quietPlain = quietAfter(false, loudPlain);
+    const double quietMuted = quietAfter(true, loudMuted);
+    CHECK(loudPlain > 0.01);
+    CHECK(quietPlain < 0.3 * loudPlain);
+    // Wczesniej wyciszony Digi trzymal glosnosc 15 i utwor nie cichl.
+    CHECK(quietMuted < 0.3 * loudMuted);
+    CHECK(quietMuted == doctest::Approx(quietPlain).epsilon(0.1));
+}
+
+TEST_CASE("SID: dalekie przewijanie (clockDigital) trafia w pozycje i daje dzwiek")
+{
+    auto dec = openSid(makeSyntheticPsid(false));
+    const auto t0 = std::chrono::steady_clock::now();
+    REQUIRE(dec->seek(44100ull * 120).ok());
+    const auto dt = std::chrono::steady_clock::now() - t0;
+    CHECK(dec->positionFrames() == 44100ull * 120);
+    CHECK(renderRms(*dec, 8192) > 0.005);
+    MESSAGE("seek 120 s: " << std::chrono::duration_cast<std::chrono::milliseconds>(dt).count() << " ms");
+
+    // Przewijanie do przodu jest przyrostowe (bez resetu C64): krotki skok jest tani.
+    const auto t1 = std::chrono::steady_clock::now();
+    REQUIRE(dec->seek(44100ull * 121).ok());
+    CHECK(std::chrono::steady_clock::now() - t1 < std::chrono::milliseconds(500));
+    CHECK(dec->positionFrames() == 44100ull * 121);
+}
+
+TEST_CASE("SID: oscyloskopy przy dalekiej pozycji synchronizuja sie porcjami, bez dlugich blokad")
+{
+    const Bytes sid = makeSyntheticPsid(false);
+    auto loaded = loader::loadTrackFromMemory(sid, "far.sid", {}, {}, 0);
+    REQUIRE(loaded.ok());
+    DecoderConfig cfg;
+    cfg.sampleRate = 44100;
+    cfg.defaultTrackSeconds = 300;
+    auto dec = engine::makeDecoder(loaded.value().formatKind);
+    auto info = dec->open(loaded.value().raw(), cfg);
+    REQUIRE(info.ok());
+    REQUIRE(dec->start().ok());
+    REQUIRE(dec->seek(44100ull * 30).ok());
+
+    auto trackPtr = std::make_shared<const loader::LoadedTrack>(loaded.value());
+    engine::ChannelScopeBank scopes;
+    scopes.bind(trackPtr, cfg, info.value(), *dec);
+    auto longest = std::chrono::steady_clock::duration::zero();
+    int steps = 0;
+    while (scopes.needsSync() && steps < 10000) {
+        const auto t0 = std::chrono::steady_clock::now();
+        scopes.syncStep(dec->positionFrames(), std::chrono::milliseconds(3));
+        longest = std::max(longest, std::chrono::steady_clock::now() - t0);
+        ++steps;
+    }
+    CHECK(scopes.syncedCount() == 4);
+    CHECK(steps > 4);
+    // Jedna porcja to 1 s utworu; caly seek 30 s w jednym kroku trwal wielokrotnie dluzej.
+    CHECK(longest < std::chrono::milliseconds(250));
+    MESSAGE("scope sync 30 s: " << steps << " krokow, najdluzszy "
+            << std::chrono::duration_cast<std::chrono::milliseconds>(longest).count() << " ms");
 }
