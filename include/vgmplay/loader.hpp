@@ -42,7 +42,10 @@ struct LoadedTrack {
     std::vector<Warning> warnings;     // zsumowane: header + stream + gd3 + loader
 
     [[nodiscard]] bool isVgm() const noexcept { return formatKind == format::TrackFormat::Vgm; }
-    [[nodiscard]] bool isGme() const noexcept { return formatKind != format::TrackFormat::Vgm; }
+    [[nodiscard]] bool isLibvgm() const noexcept { return format::isLibvgmFormat(formatKind); }
+    [[nodiscard]] bool isGme() const noexcept { return format::isGmeFormat(formatKind); }
+    [[nodiscard]] bool isModule() const noexcept { return format::isModuleFormat(formatKind); }
+    [[nodiscard]] bool isSid() const noexcept { return format::isSidFormat(formatKind); }
 
     // Widok surowych bajtow BEZ paddingu (header.fileSize).
     [[nodiscard]] std::span<const std::uint8_t> raw() const noexcept

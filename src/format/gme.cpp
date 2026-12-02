@@ -784,15 +784,20 @@ bool endsWithWideNoCase(const std::wstring& s, std::wstring_view suf) noexcept
 std::string_view trackFormatName(TrackFormat fmt) noexcept
 {
     switch (fmt) {
-    case TrackFormat::Vgm:  return "VGM";
-    case TrackFormat::Ay:   return "AY";
-    case TrackFormat::Gbs:  return "GBS";
-    case TrackFormat::Hes:  return "HES";
-    case TrackFormat::Kss:  return "KSS";
-    case TrackFormat::Nsf:  return "NSF";
-    case TrackFormat::Nsfe: return "NSFE";
-    case TrackFormat::Sap:  return "SAP";
-    case TrackFormat::Spc:  return "SPC";
+    case TrackFormat::Vgm:    return "VGM";
+    case TrackFormat::Ay:     return "AY";
+    case TrackFormat::Gbs:    return "GBS";
+    case TrackFormat::Hes:    return "HES";
+    case TrackFormat::Kss:    return "KSS";
+    case TrackFormat::Nsf:    return "NSF";
+    case TrackFormat::Nsfe:   return "NSFE";
+    case TrackFormat::Sap:    return "SAP";
+    case TrackFormat::Spc:    return "SPC";
+    case TrackFormat::Module: return "MOD";
+    case TrackFormat::S98:    return "S98";
+    case TrackFormat::Dro:    return "DRO";
+    case TrackFormat::Gym:    return "GYM";
+    case TrackFormat::Sid:    return "SID";
     }
     return "Unknown";
 }
@@ -801,8 +806,15 @@ const std::vector<std::string>& supportedExtensions()
 {
     static const std::vector<std::string> kExts{
         ".vgm", ".vgz", ".vgm.gz",
+        ".s98", ".s98.gz", ".dro", ".dro.gz", ".gym", ".gym.gz",
+        ".sid", ".psid", ".rsid", ".sid.gz", ".psid.gz", ".rsid.gz",
         ".nsf", ".nsfe", ".spc", ".gbs", ".hes", ".ay", ".kss", ".sap",
-        ".nsf.gz", ".nsfe.gz", ".spc.gz", ".gbs.gz", ".hes.gz", ".ay.gz", ".kss.gz", ".sap.gz"
+        ".nsf.gz", ".nsfe.gz", ".spc.gz", ".gbs.gz", ".hes.gz", ".ay.gz", ".kss.gz", ".sap.gz",
+        ".mod", ".xm", ".s3m", ".it", ".mptm", ".stm", ".stx", ".mtm", ".med", ".okt",
+        ".669", ".ult", ".far", ".mdl", ".ams", ".dbm", ".digi", ".dmf", ".dsm", ".dtm",
+        ".gdm", ".j2b", ".m15", ".mo3", ".mt2", ".nst", ".oxm", ".plm", ".psm", ".pt36",
+        ".ptm", ".sfx", ".stk", ".stp", ".umx", ".wow", ".mdz", ".s3z", ".xmz", ".itz", ".mptmz",
+        ".mod.gz", ".xm.gz", ".s3m.gz", ".it.gz", ".mptm.gz"
     };
     return kExts;
 }
@@ -813,8 +825,15 @@ bool isSupportedExtension(const std::filesystem::path& path) noexcept
         const std::wstring name = path.filename().wstring();
         static constexpr std::wstring_view kWideExts[] = {
             L".vgm", L".vgz", L".vgm.gz",
+            L".s98", L".s98.gz", L".dro", L".dro.gz", L".gym", L".gym.gz",
+            L".sid", L".psid", L".rsid", L".sid.gz", L".psid.gz", L".rsid.gz",
             L".nsf", L".nsfe", L".spc", L".gbs", L".hes", L".ay", L".kss", L".sap",
-            L".nsf.gz", L".nsfe.gz", L".spc.gz", L".gbs.gz", L".hes.gz", L".ay.gz", L".kss.gz", L".sap.gz"
+            L".nsf.gz", L".nsfe.gz", L".spc.gz", L".gbs.gz", L".hes.gz", L".ay.gz", L".kss.gz", L".sap.gz",
+            L".mod", L".xm", L".s3m", L".it", L".mptm", L".stm", L".stx", L".mtm", L".med", L".okt",
+            L".669", L".ult", L".far", L".mdl", L".ams", L".dbm", L".digi", L".dmf", L".dsm", L".dtm",
+            L".gdm", L".j2b", L".m15", L".mo3", L".mt2", L".nst", L".oxm", L".plm", L".psm", L".pt36",
+            L".ptm", L".sfx", L".stk", L".stp", L".umx", L".wow", L".mdz", L".s3z", L".xmz", L".itz", L".mptmz",
+            L".mod.gz", L".xm.gz", L".s3m.gz", L".it.gz", L".mptm.gz"
         };
         for (std::wstring_view ext : kWideExts) {
             // Sama koncowka bez nazwy (np. plik ".vgm") nie pasuje.
@@ -830,6 +849,9 @@ std::optional<TrackFormat> identifyTrackFormat(std::span<const std::uint8_t> raw
 {
     if (raw.size() < 4) return std::nullopt;
     if (std::memcmp(raw.data(), "Vgm ", 4) == 0) return TrackFormat::Vgm;
+    if (std::memcmp(raw.data(), "S98", 3) == 0 && raw[3] >= '0' && raw[3] <= '3') return TrackFormat::S98;
+    if (raw.size() >= 8 && std::memcmp(raw.data(), "DBRAWOPL", 8) == 0) return TrackFormat::Dro;
+    if (std::memcmp(raw.data(), "GYMX", 4) == 0) return TrackFormat::Gym;
     if (raw.size() >= 5 && std::memcmp(raw.data(), "NESM\x1A", 5) == 0) return TrackFormat::Nsf;
     if (std::memcmp(raw.data(), "NSFE", 4) == 0) return TrackFormat::Nsfe;
     if (raw.size() >= 27 && std::memcmp(raw.data(), "SNES-SPC700 Sound File Data", 27) == 0) return TrackFormat::Spc;
@@ -838,6 +860,9 @@ std::optional<TrackFormat> identifyTrackFormat(std::span<const std::uint8_t> raw
     if (raw.size() >= 8 && std::memcmp(raw.data(), "ZXAYEMUL", 8) == 0) return TrackFormat::Ay;
     if (std::memcmp(raw.data(), "KSCC", 4) == 0 || std::memcmp(raw.data(), "KSSX", 4) == 0) return TrackFormat::Kss;
     if (raw.size() >= 5 && std::memcmp(raw.data(), "SAP\x0D\x0A", 5) == 0) return TrackFormat::Sap;
+    if (std::memcmp(raw.data(), "PSID", 4) == 0 || std::memcmp(raw.data(), "RSID", 4) == 0) return TrackFormat::Sid;
+    if (detail::probeRawGymFormat(raw)) return TrackFormat::Gym;
+    if (detail::probeModuleFormat(raw)) return TrackFormat::Module;
     return std::nullopt;
 }
 
@@ -848,7 +873,7 @@ Result<GmeHeaderInfo> parseGmeHeader(std::span<const std::uint8_t> file, const L
         if (file.size() > maxBytes)
             return makeError(ErrorCode::TooLarge, "GME track exceeds maximum allowed size");
         const auto fmt = identifyTrackFormat(file);
-        if (!fmt || *fmt == TrackFormat::Vgm)
+        if (!fmt || !isGmeFormat(*fmt))
             return makeError(ErrorCode::BadSignature, "unrecognized GME file signature", 0);
 
         Result<GmeHeaderInfo> res = makeError(ErrorCode::BadSignature, "unsupported format");
@@ -861,7 +886,12 @@ Result<GmeHeaderInfo> parseGmeHeader(std::span<const std::uint8_t> file, const L
         case TrackFormat::Ay:   res = parseAy(file, limits); break;
         case TrackFormat::Kss:  res = parseKss(file, limits); break;
         case TrackFormat::Sap:  res = parseSap(file, limits); break;
-        case TrackFormat::Vgm:  break;
+        case TrackFormat::Vgm:
+        case TrackFormat::Module:
+        case TrackFormat::S98:
+        case TrackFormat::Dro:
+        case TrackFormat::Gym:
+        case TrackFormat::Sid: break;
         }
         if (!res.ok()) return res;
         GmeHeaderInfo& info = res.value();

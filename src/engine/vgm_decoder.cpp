@@ -62,9 +62,19 @@ struct DevRef {
     std::uint16_t mainChannels = 0;
     std::uint16_t linkedChannels = 0;
     std::uint8_t opl3FourOp = 0; // YMF262: pary 4-op uzyte w utworze (StreamReport::opl3FourOp)
-    MuteMask mask{};            // ostatnio ustawiona maska (do ponownego zastosowania po zmianie zamrozenia)
-    bool frozen = false;        // E1.5: Render pomija emulacje (muteOpts.disable) - tylko kopie kanalowe
+    unsigned muteSup = 0;        // bit 0 = SetMuteMask w rdzeniu glownym, bit 1 = w polaczonym
+    MuteMask mask{};             // ostatnio ustawiona maska (do ponownego zastosowania po zmianie zamrozenia)
+    bool frozen = false;         // E1.5: Render pomija emulacje (muteOpts.disable) - tylko kopie kanalowe
 };
+
+[[nodiscard]] bool coreHasSetMuteMask(const DEV_DECL* decl, UINT32 coreFcc) noexcept
+{
+    if (!decl || coreFcc == 0) return false;
+    for (const DEV_DEF* const* c = decl->cores; *c; ++c) {
+        if ((*c)->coreID == coreFcc) return (*c)->SetMuteMask != nullptr;
+    }
+    return false;
+}
 
 class VgmDecoder final : public IDecoder {
 public:
@@ -96,9 +106,39 @@ public:
             if (r >= 0x80) return makeError(ErrorCode::DecoderFailure, "PlayerA::Start failed");
             started_ = true;
             // Uklady, ktorych rdzen nie wystartowal, libvgm pomija po cichu - tu to bledem.
-            if (tap_->startedDeviceCount() != devs_.size()) {
-                return makeError(ErrorCode::DecoderFailure,
-                                 "some chip cores failed to start: " + log_.tail());
+            if (tap_) {
+                if (tap_->startedDeviceCount() != devs_.size()) {
+                    return makeError(ErrorCode::DecoderFailure,
+                                     "some chip cores failed to start: " + log_.tail());
+                }
+                for (DevRef& ref : devs_) ref.muteSup = tap_->muteSupport(ref.devId, ref.instance);
+            } else if (plr_) {
+                std::vector<PLR_DEV_INFO> live;
+                if (plr_->GetSongDeviceInfo(live) >= 0x80)
+                    return makeError(ErrorCode::DecoderFailure, "GetSongDeviceInfo after Start() failed");
+                std::size_t startedMain = 0;
+                std::size_t devIdx = 0;
+                for (std::size_t i = 0; i < live.size(); ++i) {
+                    const PLR_DEV_INFO& d = live[i];
+                    if (d.parentIdx != static_cast<UINT32>(-1)) continue;
+                    if (!d.devDecl || !d.devDecl->cores[0]) continue;
+                    if (d.core != 0) ++startedMain;
+                    if (devIdx < devs_.size()) {
+                        unsigned sup = coreHasSetMuteMask(d.devDecl, d.core) ? 1u : 0u;
+                        for (std::size_t j = 0; j < live.size(); ++j) {
+                            if (live[j].parentIdx == i) {
+                                if (coreHasSetMuteMask(live[j].devDecl, live[j].core)) sup |= 2u;
+                                break;
+                            }
+                        }
+                        devs_[devIdx].muteSup = sup;
+                        ++devIdx;
+                    }
+                }
+                if (startedMain != devs_.size()) {
+                    return makeError(ErrorCode::DecoderFailure,
+                                     "some chip cores failed to start: " + log_.tail());
+                }
             }
             // Maski mute zawsze od zera (opcje urzadzen libvgm zyja dluzej niz utwor).
             for (std::size_t i = 0; i < devs_.size(); ++i) { devs_[i].frozen = false; applyMute(i, MuteMask{}); }
@@ -172,6 +212,7 @@ public:
                 std::min<SampleTime>(frame, std::numeric_limits<UINT32>::max()));
             const UINT8 r = pa_->Seek(PLAYPOS_SAMPLE, target);
             if (r >= 0x80) return makeError(ErrorCode::DecoderFailure, "PlayerA::Seek failed");
+            for (std::size_t i = 0; i < devs_.size(); ++i) applyMute(i, devs_[i].mask);
             pos_ = pa_->GetCurPos(PLAYPOS_SAMPLE);
             ended_ = (pa_->GetState() & PLAYSTATE_FIN) != 0;
             fadeRequested_ = nonLoopFade_ && pos_ >= fadeStartNonLoop_;
@@ -196,9 +237,9 @@ public:
 
     bool channelIsolatable(DeviceId device, std::uint16_t channel) const override
     {
-        if (!started_ || !tap_ || device >= devs_.size() || channel >= 32) return false;
+        if (!started_ || !plr_ || device >= devs_.size() || channel >= 32) return false;
         const DevRef& r = devs_[device];
-        const unsigned sup = tap_->muteSupport(r.devId, r.instance);
+        const unsigned sup = r.muteSup;
         if (channel < r.mainChannels) return (sup & 1u) != 0;
         if (channel < r.mainChannels + r.linkedChannels) {
             return (sup & 2u) != 0 && channel - r.mainChannels < 32;
@@ -250,6 +291,7 @@ private:
         // wskaznik do danych DataLoadera do UnloadFile().
         try { pa_.reset(); } catch (...) {}
         tap_ = nullptr;
+        plr_ = nullptr;
         if (dl_) { DataLoader_Deinit(dl_); dl_ = nullptr; }
         devs_.clear();
         scratch_.clear();
@@ -273,7 +315,7 @@ private:
         mo.disable = devs_[idx].frozen ? 0x03 : 0x00;
         mo.chnMute[0] = linkFourOpPairs(m.main, devs_[idx].opl3FourOp);
         mo.chnMute[1] = m.linked;
-        (void)tap_->SetDeviceMuting(PLR_DEV_ID(devs_[idx].devId, devs_[idx].instance), mo);
+        if (plr_) (void)plr_->SetDeviceMuting(PLR_DEV_ID(devs_[idx].devId, devs_[idx].instance), mo);
     }
 
     // OPL3 4-op: dzwiek pary wychodzi przez kanal drugiej polowki (4..6, 13..15), a nuta jest na
@@ -338,61 +380,100 @@ private:
 
     Result<TrackInfo> openImpl(std::span<const std::uint8_t> raw, const DecoderConfig& cfg)
     {
-        if (raw.size() < 0x38)
-            return makeError(ErrorCode::Truncated, "VGM data shorter than the minimal header");
-        if (std::memcmp(raw.data(), "Vgm ", 4) != 0)
-            return makeError(ErrorCode::BadSignature, "missing \"Vgm \" signature", 0);
-        if (raw.size() > std::numeric_limits<UINT32>::max() - format::kParserPadding)
-            return makeError(ErrorCode::TooLarge, "VGM data too large");
         if (cfg.sampleRate < kMinRate || cfg.sampleRate > kMaxRate)
             return makeError(ErrorCode::InvalidArgument, "unsupported output sample rate");
 
-        // Obrona w glebi (ADR 0002 pkt 8): nawet gdy wolajacy twierdzi, ze bufor jest zwalidowany,
-        // powtarzamy kontrole naglowka i pre-skan strumienia komend (O(rozmiar), czyste funkcje format).
-        // Wejscie z LoadedTrack::raw() przechodzi je bez zmian; surowy bufor z zewnatrz (np. test, fuzz)
-        // nie dotrze do libvgm bez walidacji.
-        auto hdrRes = format::parseVgmHeader(raw);
-        if (!hdrRes) return hdrRes.error();
-        const format::HeaderInfo& vhdr = hdrRes.value();
-        auto scanRes = format::validateCommandStream(raw, vhdr);
-        if (!scanRes) return scanRes.error();
-        const format::StreamReport& scan = scanRes.value();
+        const auto detected = format::identifyTrackFormat(raw);
+        const bool isExtra = detected && format::isLibvgmExtraFormat(*detected);
+        if (!isExtra) {
+            if (raw.size() < 0x38)
+                return makeError(ErrorCode::Truncated, "VGM data shorter than the minimal header");
+            if (std::memcmp(raw.data(), "Vgm ", 4) != 0)
+                return makeError(ErrorCode::BadSignature, "missing \"Vgm \" signature", 0);
+        }
+        if (raw.size() > std::numeric_limits<UINT32>::max() - format::kParserPadding)
+            return makeError(ErrorCode::TooLarge, "track data too large");
+
+        format::HeaderInfo vhdr;
+        format::StreamReport scan;
+        TrackInfo info;
+        ByteBuffer extraUnpacked;
+        std::span<const std::uint8_t> activeRaw = raw;
 
         cfg_ = cfg;
         if (cfg_.maxBlockFrames == 0 || cfg_.maxBlockFrames > kMaxBlockFrames)
             cfg_.maxBlockFrames = kMaxBlockFrames;
         log_ = LogRing{};
 
-        TrackInfo info;
-        info.format = "VGM";
-        info.warnings = vhdr.warnings;
-        info.warnings.insert(info.warnings.end(), scan.warnings.begin(), scan.warnings.end());
-        if (auto g = format::parseGd3(raw, vhdr); g) {
-            info.tags = std::move(g).value();
-            if (info.tags.truncated) info.warnings.push_back({WarningCode::TagTruncated, vhdr.gd3Offset, "GD3 field truncated"});
-            if (info.tags.sanitized) info.warnings.push_back({WarningCode::TagSanitized, vhdr.gd3Offset, "GD3 text sanitized"});
+        if (isExtra) {
+            auto exRes = format::parseLibvgmExtra(raw);
+            if (!exRes) return exRes.error();
+            format::LibvgmExtraInfo ex = std::move(exRes).value();
+            vhdr = std::move(ex.header);
+            scan = std::move(ex.stream);
+            info.format = std::string(format::trackFormatName(ex.format));
+            info.versionBcd = vhdr.versionBcd;
+            info.tags = std::move(ex.tags);
+            info.warnings = vhdr.warnings;
+            info.warnings.insert(info.warnings.end(), scan.warnings.begin(), scan.warnings.end());
+            if (!ex.unpackedGym.empty()) {
+                extraUnpacked = std::move(ex.unpackedGym);
+                activeRaw = extraUnpacked;
+            }
+            if (activeRaw.size() > std::numeric_limits<UINT32>::max() - format::kParserPadding)
+                return makeError(ErrorCode::TooLarge, "decompressed track data too large");
         } else {
-            info.warnings.push_back({WarningCode::Gd3Invalid, g.error().byteOffset, "GD3 tag invalid: " + g.error().message});
+            // Obrona w glebi (ADR 0002 pkt 8): powtarzamy kontrole naglowka i pre-skan strumienia komend.
+            auto hdrRes = format::parseVgmHeader(raw);
+            if (!hdrRes) return hdrRes.error();
+            vhdr = std::move(hdrRes).value();
+            auto scanRes = format::validateCommandStream(raw, vhdr);
+            if (!scanRes) return scanRes.error();
+            scan = std::move(scanRes).value();
+
+            info.format = "VGM";
+            info.warnings = vhdr.warnings;
+            info.warnings.insert(info.warnings.end(), scan.warnings.begin(), scan.warnings.end());
+            if (auto g = format::parseGd3(raw, vhdr); g) {
+                info.tags = std::move(g).value();
+                if (info.tags.truncated) info.warnings.push_back({WarningCode::TagTruncated, vhdr.gd3Offset, "GD3 field truncated"});
+                if (info.tags.sanitized) info.warnings.push_back({WarningCode::TagSanitized, vhdr.gd3Offset, "GD3 text sanitized"});
+            } else {
+                info.warnings.push_back({WarningCode::Gd3Invalid, g.error().byteOffset, "GD3 tag invalid: " + g.error().message});
+            }
         }
 
         pa_ = std::make_unique<PlayerA>();
-        tap_ = new TapVgmPlayer();
-        pa_->RegisterPlayerEngine(tap_);               // PlayerA przejmuje wlasnosc
+        if (!isExtra) {
+            tap_ = new TapVgmPlayer();
+            plr_ = tap_;
+        } else if (*detected == format::TrackFormat::S98) {
+            plr_ = new S98Player();
+        } else if (*detected == format::TrackFormat::Dro) {
+            plr_ = new DROPlayer();
+        } else {
+            plr_ = new GYMPlayer();
+        }
+        pa_->RegisterPlayerEngine(plr_);               // PlayerA przejmuje wlasnosc
         if (pa_->SetOutputSettings(cfg_.sampleRate, 2, 32, cfg_.maxBlockFrames) != 0)
             return makeError(ErrorCode::Internal, "PlayerA::SetOutputSettings rejected");
         pa_->SetLogCallback(&VgmDecoder::logCallback, this);
         pa_->SetFileReqCallback(&VgmDecoder::fileRequest, this);
 
-        // Kopia z dopelnieniem (H1/H2); libvgm kopiuje ja do wlasnego bufora w DataLoader_Load.
+        // Kopia z dopelnieniem zerami (alokacja ma kParserPadding zapasu; dla S98/DRO/GYM dlugosc logiczna
+        // MemoryLoadera musi byc dokladnie activeRaw.size(), bo DRO/GYM koncza na DataLoader_GetSize).
         {
             std::vector<std::uint8_t> padded;
-            padded.reserve(raw.size() + format::kParserPadding);
-            padded.assign(raw.begin(), raw.end());
-            padded.resize(raw.size() + format::kParserPadding, 0);
-            // Lacki wspolne z loaderem: eofOfs widziany przez libvgm == eof parsera; blok PCM w/za punktem petli
-            // wylacza petle (plik gra raz; decyzja 2026-11-23).
-            format::applyLibvgmPatches(std::span<std::uint8_t>(padded.data(), raw.size()), vhdr, scan);
-            dl_ = MemoryLoader_Init(padded.data(), static_cast<UINT32>(padded.size()));
+            padded.reserve(activeRaw.size() + format::kParserPadding);
+            padded.assign(activeRaw.begin(), activeRaw.end());
+            padded.resize(activeRaw.size() + format::kParserPadding, 0);
+            UINT32 loaderLen = static_cast<UINT32>(padded.size());
+            if (!isExtra) {
+                format::applyLibvgmPatches(std::span<std::uint8_t>(padded.data(), activeRaw.size()), vhdr, scan);
+            } else {
+                loaderLen = static_cast<UINT32>(activeRaw.size());
+            }
+            dl_ = MemoryLoader_Init(padded.data(), loaderLen);
             if (!dl_) return makeError(ErrorCode::OutOfMemory, "MemoryLoader_Init failed");
             if (DataLoader_Load(dl_) != 0)
                 return makeError(ErrorCode::Io, "DataLoader_Load failed");
@@ -405,15 +486,20 @@ private:
                              std::string(buf) + (log_.total ? ": " + log_.tail() : ""));
         }
 
-        const VGM_HEADER* hdr = tap_->GetFileHeader();
-        const bool hasLoop = hdr->loopOfs != 0;
-        PLR_SONG_INFO song{};
-        (void)tap_->GetSongInfo(song);
-        info.versionBcd = hdr->fileVer;
+        bool hasLoop = vhdr.hasLoop() && !scan.loopDisabled;
+        if (tap_) {
+            const VGM_HEADER* hdr = tap_->GetFileHeader();
+            hasLoop = hdr->loopOfs != 0;
+            info.versionBcd = hdr->fileVer;
+        } else {
+            PLR_SONG_INFO song{};
+            if (plr_->GetSongInfo(song) == 0)
+                hasLoop = hasLoop && (song.loopTick != static_cast<UINT32>(-1));
+        }
 
         // Konfiguracja petli/wyciszenia/ciszy.
         PlayerA::Config pc = pa_->GetConfiguration();
-        pc.loopCount = tap_->GetModifiedLoopCount(cfg_.loopCount);
+        pc.loopCount = tap_ ? tap_->GetModifiedLoopCount(cfg_.loopCount) : cfg_.loopCount;
         pc.fadeSmpls = static_cast<UINT32>(static_cast<std::uint64_t>(cfg_.sampleRate) * cfg_.fadeMs / 1000u);
         // Cisza koncowa tylko dla utworow bez petli (po wyciszeniu petli konczymy od razu).
         const bool nonLoopStop = !hasLoop && cfg_.nonLoopEnd == NonLoopEnd::Stop;
@@ -423,7 +509,6 @@ private:
         pa_->SetConfiguration(pc);
 
         // Czasy z WLASNEGO skanu strumienia (nie z naglowka, ktory moze klamac).
-        (void)song;
         info.totalFrames = ticksToFrames(scan.totalSamples, cfg_.sampleRate);
         if (hasLoop && vhdr.hasLoop() && !scan.loopDisabled && scan.loopStartSample < scan.totalSamples) {
             info.introFrames = ticksToFrames(scan.loopStartSample, cfg_.sampleRate);
@@ -447,7 +532,7 @@ private:
     {
         bool romWarned = false;   // RomMissing raz na utwor (dwa OPL4 = jedno ostrzezenie)
         std::vector<PLR_DEV_INFO> list;
-        if (tap_->GetSongDeviceInfo(list) >= 0x80)
+        if (!plr_ || plr_->GetSongDeviceInfo(list) >= 0x80)
             return makeError(ErrorCode::Internal, "GetSongDeviceInfo failed");
 
         alignas(8) std::uint8_t dummyCfg[256] = {};   // dla ukladow polaczonych (devCfg == NULL przed Start)
@@ -542,10 +627,10 @@ private:
 
             if (mainCore != 0 || linkedCore != 0) {
                 const UINT32 id = PLR_DEV_ID(devId, inst);
-                if (tap_->GetDeviceOptions(id, opts) == 0) {
+                if (plr_->GetDeviceOptions(id, opts) == 0) {
                     if (mainCore) opts.emuCore[0] = mainCore;
                     if (linkedCore) opts.emuCore[1] = linkedCore;
-                    (void)tap_->SetDeviceOptions(id, opts);
+                    (void)plr_->SetDeviceOptions(id, opts);
                 }
             }
 
@@ -573,7 +658,8 @@ private:
 
     DecoderConfig cfg_;
     std::unique_ptr<PlayerA> pa_;
-    TapVgmPlayer* tap_ = nullptr;          // wlasnosc PlayerA
+    TapVgmPlayer* tap_ = nullptr;          // nie-null tylko dla VGM (wlasnosc PlayerA)
+    PlayerBase* plr_ = nullptr;            // aktywny silnik PlayerA (VGM / S98 / DRO / GYM)
     DATA_LOADER* dl_ = nullptr;
     std::vector<DevRef> devs_;
     std::vector<std::int32_t> scratch_;

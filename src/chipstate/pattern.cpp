@@ -85,9 +85,258 @@ public:
         slot_[t][inst] = std::move(d);
     }
 
+    // Przesuwa czas do zadanego ticku bezwzglednego VGM (44100 Hz).
+    bool advanceTo(std::uint64_t targetTick)
+    {
+        if (targetTick <= host_.now) return true;
+        return advance(targetTick - host_.now);
+    }
+
+    static std::uint64_t s98TickToVgm(std::uint64_t s98Tick, std::uint32_t mult, std::uint32_t div) noexcept
+    {
+        if (s98Tick == 0 || mult == 0 || div == 0) return 0;
+        const std::uint64_t numFactor =
+            static_cast<std::uint64_t>(mult) * static_cast<std::uint64_t>(format::kVgmSampleRate);
+        if (numFactor != 0 && s98Tick <= (std::numeric_limits<std::uint64_t>::max)() / numFactor)
+            return (s98Tick * numFactor) / static_cast<std::uint64_t>(div);
+        const long double sec =
+            static_cast<long double>(s98Tick) * static_cast<long double>(mult) / static_cast<long double>(div);
+        return static_cast<std::uint64_t>(sec * static_cast<long double>(format::kVgmSampleRate) + 0.5L);
+    }
+
+    bool runS98()
+    {
+        if (raw_.size() < 0x20) return true;
+        const std::uint8_t ver = static_cast<std::uint8_t>(raw_[3] - '0');
+        std::uint32_t tickMult = ver == 0 ? 0u : rd32(&raw_[0x04]);
+        std::uint32_t tickDiv = ver <= 1 ? 0u : rd32(&raw_[0x08]);
+        if (tickMult == 0) tickMult = 10;
+        if (tickDiv == 0) tickDiv = 1000;
+
+        // S98Player::Reset przelacza kazdy YM2608 w tryb 6-kanalowy OPNA (rejestr 0x29 = 0x80).
+        for (const auto& ce : header_.chips) {
+            if (ce.type == ChipType::YM2608) write(ChipType::YM2608, ce.instance, 0, 0x29, 0x80);
+        }
+
+        std::uint64_t s98Ticks = 0;
+        std::size_t pos = static_cast<std::size_t>(header_.dataOffset);
+        const std::size_t end = static_cast<std::size_t>(std::min<std::uint64_t>(header_.dataEnd, raw_.size()));
+        while (pos < end) {
+            const std::uint8_t cmd = raw_[pos++];
+            if (cmd == 0xFF) {
+                ++s98Ticks;
+                if (!advanceTo(s98TickToVgm(s98Ticks, tickMult, tickDiv))) return false;
+            } else if (cmd == 0xFE) {
+                std::uint32_t val = 0;
+                unsigned shift = 0;
+                while (pos < end) {
+                    const std::uint8_t b = raw_[pos++];
+                    if (shift >= 28) {
+                        val |= static_cast<std::uint32_t>(b & 0x0Fu) << 28;
+                        break;
+                    }
+                    val |= static_cast<std::uint32_t>(b & 0x7Fu) << shift;
+                    if ((b & 0x80u) == 0) break;
+                    shift += 7;
+                }
+                s98Ticks += 2ull + val;
+                if (!advanceTo(s98TickToVgm(s98Ticks, tickMult, tickDiv))) return false;
+            } else if (cmd == 0xFD) {
+                break;
+            } else if (cmd < 0x80) {
+                if (pos + 2 > end) break;
+                const std::uint8_t slot = cmd >> 1;
+                const std::uint8_t port = cmd & 1u;
+                const std::uint8_t reg = raw_[pos];
+                const std::uint8_t dat = raw_[pos + 1];
+                pos += 2;
+                if (slot < header_.chips.size()) {
+                    const auto& ce = header_.chips[slot];
+                    if (ce.type == ChipType::SN76496) {
+                        if (reg == 0) write(ce.type, ce.instance, 0, 0, dat);
+                    } else {
+                        write(ce.type, ce.instance, port, reg, dat);
+                    }
+                }
+            } else {
+                break;
+            }
+        }
+        return true;
+    }
+
+    bool runDro()
+    {
+        if (raw_.size() < 0x11 || header_.chips.empty()) return true;
+        std::uint16_t verMajor = 0;
+        const std::uint32_t tempLng = rd32(&raw_[0x08]);
+        if ((tempLng & 0xFF00FF00u) != 0) verMajor = 0;
+        else if ((tempLng & 0x0000FFFFu) == 0) verMajor = static_cast<std::uint16_t>(rd16(&raw_[0x0A]));
+        else verMajor = static_cast<std::uint16_t>(rd16(&raw_[0x08]));
+
+        const bool isDualOpl2 = header_.chips.size() >= 2 && header_.chips[0].type == ChipType::YM3812;
+        const bool isOpl3 = header_.chips[0].type == ChipType::YMF262;
+        auto emitDroReg = [&](std::uint8_t port, std::uint8_t reg, std::uint8_t val) {
+            if (isOpl3) write(ChipType::YMF262, 0, port & 1u, reg, val);
+            else if (isDualOpl2) write(ChipType::YM3812, port & 1u, 0, reg, val);
+            else if (port == 0) write(ChipType::YM3812, 0, 0, reg, val);
+        };
+
+        const std::size_t dataOfs = static_cast<std::size_t>(header_.dataOffset);
+        const std::size_t end = static_cast<std::size_t>(std::min<std::uint64_t>(header_.dataEnd, raw_.size()));
+        std::uint64_t totalMs = 0;
+        auto advanceMs = [&](std::uint64_t addMs) -> bool {
+            totalMs += addMs;
+            const std::uint64_t tick =
+                (totalMs / 1000ull) * format::kVgmSampleRate +
+                (totalMs % 1000ull) * format::kVgmSampleRate / 1000ull;
+            return advanceTo(tick);
+        };
+
+        if (verMajor < 2) {
+            // Wyznacz koniec bloku inicjalizacji (jak w DROPlayer::ScanInitBlock).
+            std::size_t p = dataOfs;
+            std::uint8_t sp = 0;
+            std::uint16_t lastReg = 0;
+            std::uint8_t initOpl3 = 0;
+            while (p < end) {
+                const std::uint8_t c = raw_[p];
+                if (c == 0x02 || c == 0x03) { sp = c & 1u; ++p; continue; }
+                if (p + 2 > end) break;
+                const std::uint16_t curReg = static_cast<std::uint16_t>((sp << 8) | c);
+                if (curReg < lastReg) break;
+                if (curReg == 0x105) initOpl3 = raw_[p + 1];
+                lastReg = curReg;
+                p += 2;
+            }
+            while (p < end) {
+                const std::uint8_t c = raw_[p];
+                if (c == 0x00 || c == 0x01) break;
+                if (c == 0x02 || c == 0x03) { sp = c & 1u; ++p; continue; }
+                if (p + 2 > end) break;
+                if (c == 0x04 && raw_[p + 1] < 0x08) break;
+                const std::uint16_t curReg = static_cast<std::uint16_t>((sp << 8) | c);
+                if (curReg == 0x105) initOpl3 = raw_[p + 1];
+                p += 2;
+            }
+            const std::size_t initEnd = p;
+            if (isOpl3) emitDroReg(1, 0x05, initOpl3);
+
+            std::size_t pos = dataOfs;
+            std::uint8_t selPort = 0;
+            while (pos < end) {
+                std::uint8_t cmd = raw_[pos++];
+                if (cmd == 0x00) {
+                    if (pos >= end) break;
+                    if (!advanceMs(1ull + raw_[pos++])) return false;
+                    continue;
+                }
+                if (cmd == 0x01) {
+                    bool isDelay = pos > initEnd;
+                    if (isDelay) {
+                        if (pos + 2 > end) break;
+                        if (!(raw_[pos] & ~0x20u) && (raw_[pos + 1] == 0x08 || raw_[pos + 1] >= 0x20))
+                            isDelay = false;
+                    }
+                    if (isDelay) {
+                        const std::uint32_t d = rd16(&raw_[pos]);
+                        pos += 2;
+                        if (!advanceMs(1ull + d)) return false;
+                        continue;
+                    }
+                } else if (cmd == 0x02 || cmd == 0x03) {
+                    selPort = cmd & 1u;
+                    continue;
+                } else if (cmd == 0x04) {
+                    if (pos >= end) break;
+                    if (raw_[pos] < 0x08 && pos > initEnd) cmd = raw_[pos++];
+                }
+                if (pos >= end) break;
+                emitDroReg(selPort, cmd, raw_[pos++]);
+            }
+        } else {
+            if (raw_.size() < 0x1A) return true;
+            const std::uint8_t cmdDlyShort = raw_[0x17];
+            const std::uint8_t cmdDlyLong = raw_[0x18];
+            const std::uint8_t regCmdCnt = std::min<std::uint8_t>(raw_[0x19], 0x80u);
+            if (0x1A + static_cast<std::size_t>(regCmdCnt) > raw_.size()) return true;
+            const std::uint8_t* regMap = &raw_[0x1A];
+
+            if (isOpl3) emitDroReg(1, 0x05, 0x01);
+            for (std::size_t pos = dataOfs; pos + 2 <= end; pos += 2) {
+                const std::uint8_t code = raw_[pos];
+                const std::uint8_t val = raw_[pos + 1];
+                if (code == cmdDlyShort) {
+                    if (!advanceMs(1ull + val)) return false;
+                } else if (code == cmdDlyLong) {
+                    if (!advanceMs(static_cast<std::uint64_t>(1u + val) << 8)) return false;
+                } else {
+                    const std::uint8_t port = (code & 0x80u) >> 7;
+                    const std::uint8_t idx = code & 0x7Fu;
+                    if (idx < regCmdCnt) emitDroReg(port, regMap[idx], val);
+                }
+            }
+        }
+        return true;
+    }
+
+    bool runGym()
+    {
+        std::uint8_t ymFreqRegs[0x20] = {};
+        std::uint8_t ymLatch[2] = {};
+        std::size_t pos = static_cast<std::size_t>(header_.dataOffset);
+        const std::size_t end = static_cast<std::size_t>(std::min<std::uint64_t>(header_.dataEnd, raw_.size()));
+        while (pos < end) {
+            const std::uint8_t cmd = raw_[pos++];
+            if (cmd == 0x00) {
+                if (!advance(735)) return false;
+            } else if (cmd == 0x01 || cmd == 0x02) {
+                if (pos + 2 > end) break;
+                const std::uint8_t port = cmd - 1u;
+                const std::uint8_t reg = raw_[pos];
+                const std::uint8_t dat = raw_[pos + 1];
+                pos += 2;
+                if ((reg & 0xF0u) == 0xA0u) {
+                    const std::uint8_t cacheReg = static_cast<std::uint8_t>((port << 4) | (reg & 0x0Fu));
+                    const bool isLatch = (reg & 0x04u) != 0;
+                    const std::uint8_t latchId = (reg & 0x08u) >> 3;
+                    ymFreqRegs[cacheReg] = dat;
+                    if (isLatch) {
+                        const bool nextIsLow =
+                            (pos + 1 < end && raw_[pos] == cmd && raw_[pos + 1] == (reg ^ 0x04u));
+                        write(ChipType::YM2612, 0, port, reg, dat);
+                        ymLatch[latchId] = dat;
+                        if (!nextIsLow) write(ChipType::YM2612, 0, port, reg ^ 0x04u, ymFreqRegs[cacheReg ^ 0x04u]);
+                    } else {
+                        if (ymLatch[latchId] != ymFreqRegs[cacheReg ^ 0x04u]) {
+                            write(ChipType::YM2612, 0, port, reg ^ 0x04u, ymFreqRegs[cacheReg ^ 0x04u]);
+                            ymLatch[latchId] = ymFreqRegs[cacheReg ^ 0x04u];
+                        }
+                        write(ChipType::YM2612, 0, port, reg, dat);
+                    }
+                } else {
+                    write(ChipType::YM2612, 0, port, reg, dat);
+                }
+            } else if (cmd == 0x03) {
+                if (pos + 1 > end) break;
+                write(ChipType::SN76496, 0, 0, 0, raw_[pos++]);
+            } else {
+                break;
+            }
+        }
+        return true;
+    }
+
     // Zwraca false przy limicie wierszy.
     bool run()
     {
+        if (raw_.size() >= 4 && std::memcmp(raw_.data(), "S98", 3) == 0 && raw_[3] >= '0' && raw_[3] <= '3')
+            return runS98();
+        if (raw_.size() >= 8 && std::memcmp(raw_.data(), "DBRAWOPL", 8) == 0)
+            return runDro();
+        if (raw_.size() < 4 || std::memcmp(raw_.data(), "Vgm ", 4) != 0)
+            return runGym();
+
         std::uint64_t pos = header_.dataOffset;
         const std::uint64_t end = std::min<std::uint64_t>(header_.dataEnd, raw_.size());
         while (pos < end) {
@@ -344,7 +593,7 @@ Result<Pattern> buildPattern(std::span<const std::uint8_t> raw, const format::He
                              const format::StreamReport& stream, const PatternOptions& options)
 {
     try {
-        if (header.dataOffset >= header.dataEnd || header.dataEnd > raw.size())
+        if (header.dataOffset > header.dataEnd || header.dataEnd > raw.size())
             return makeError(ErrorCode::Internal, "buildPattern: inconsistent header data range");
 
         Pattern pat;

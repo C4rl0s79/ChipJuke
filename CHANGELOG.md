@@ -3,6 +3,25 @@
 Format: [Keep a Changelog](https://keepachangelog.com/). Versioning: [Semantic Versioning](https://semver.org/).
 Pre-release suffixes (`-rc1`) are stored in `VGMPLAY_VERSION_SUFFIX` in `CMakeLists.txt`.
 
+## [Unreleased]
+
+### Plan: domknięcie etapów 1–3 (moduły trackerowe, S98/DRO/GYM, SID) przed PR
+- Zmienia: licencje nowych składników w `licenses/` i `THIRD_PARTY_NOTICES.md` (libopenmpt, libogg, libvorbis,
+  mpg123, libsidplayfp, libresidfp), nowe submoduły w `SOURCE.txt` (`tools/package.ps1`), README, ten wpis.
+- NIE dotyka: logiki dekoderów i walidatorów (przegląd nie znalazł błędu wymagającego zmiany), PSF/xSF (etap 4,
+  bez kodu), katalogu `System.Collections.Hashtable/` (artefakt lokalny, poza commitem).
+
+### Added
+- **Tracker modules** via libopenmpt 0.8.7 (MOD, XM, S3M, IT, MPTM and ~40 other formats, also `.gz`):
+  per-channel mute/solo, Amiga filter, pattern view with notes, instruments, volume, effects and `===`.
+- **S98, DRO and GYM/GYMX** through the bundled libvgm players, with own pre-validation (S98 varint overflow,
+  device table bounds, truncated DRO data, GYMX decompressed-size limit) and FM/OPL/PSG pattern notes.
+- **Commodore 64 SID** (PSID/RSID v1–v4, up to 3 SID chips) via libsidplayfp 3.1.2 + libresidfp 1.3.0:
+  4 channels per chip (3 voices + Digi), mute/solo, seeking, channel scopes, pattern notes and waveforms.
+
+### Fixed
+- VGM/S98/DRO/GYM: muted channels started playing again after seeking.
+
 ## [1.0.0] - 2026-11-30
 
 ### Added

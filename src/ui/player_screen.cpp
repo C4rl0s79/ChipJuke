@@ -652,18 +652,29 @@ void PlayerScreen::drawInfo(NavInput& nav, const PlayerView& view, PlayerActions
             add(Str::GdDate, t.gd3.releaseDate);
         }
         char vb[64];
-        if (t.isGme()) {
+        if (t.isGme() || t.isModule() || t.isSid()) {
+            const std::string fmtName = ((t.isModule() || t.isSid()) && t.gme && !t.gme->formatLabel.empty())
+                                            ? t.gme->formatLabel
+                                            : std::string(format::trackFormatName(t.formatKind));
             if (t.subtrackCount > 1) {
                 std::snprintf(vb, sizeof vb, "%s [%u/%u]%s",
-                              std::string(format::trackFormatName(t.formatKind)).c_str(),
+                              fmtName.c_str(),
                               static_cast<unsigned>(t.subtrack) + 1u,
                               static_cast<unsigned>(t.subtrackCount),
                               t.wasGzip ? " (gzip)" : "");
             } else {
                 std::snprintf(vb, sizeof vb, "%s%s",
-                              std::string(format::trackFormatName(t.formatKind)).c_str(),
+                              fmtName.c_str(),
                               t.wasGzip ? " (gzip)" : "");
             }
+        } else if (t.formatKind == format::TrackFormat::S98) {
+            std::snprintf(vb, sizeof vb, "S98 v%u%s", (t.header.versionBcd >> 8) & 0xFFu,
+                          t.wasGzip ? " (gzip)" : "");
+        } else if (t.formatKind == format::TrackFormat::Dro) {
+            std::snprintf(vb, sizeof vb, "DRO v%u.%u%s", (t.header.versionBcd >> 8) & 0xFFu,
+                          t.header.versionBcd & 0xFFu, t.wasGzip ? " (gzip)" : "");
+        } else if (t.formatKind == format::TrackFormat::Gym) {
+            std::snprintf(vb, sizeof vb, "GYM%s", t.wasGzip ? " (gzip)" : "");
         } else {
             std::snprintf(vb, sizeof vb, "VGM %X.%02X%s", (t.header.versionBcd >> 8) & 0xFFu,
                           t.header.versionBcd & 0xFFu, t.wasGzip ? " (gzip)" : "");
@@ -682,7 +693,7 @@ void PlayerScreen::drawInfo(NavInput& nav, const PlayerView& view, PlayerActions
             add(Str::InfoLoop, tr(Str::LoopNone));
         }
         bool firstChip = true;
-        if (t.isGme()) {
+        if (t.isGme() || t.isModule() || t.isSid()) {
             for (const DeviceDesc& d : view.info->layout.devices) {
                 rows.push_back({firstChip ? tr(Str::InfoChips) : "",
                                 d.name + " (" + std::to_string(d.channelCount) + " ch)", false});

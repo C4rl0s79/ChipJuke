@@ -4,3 +4,9 @@
 [submodule "external/game-music-emu"]
 	path = external/game-music-emu
 	url = https://github.com/libgme/game-music-emu.git
+[submodule "external/libsidplayfp"]
+	path = external/libsidplayfp
+	url = https://github.com/libsidplayfp/libsidplayfp.git
+[submodule "external/libresidfp"]
+	path = external/libresidfp
+	url = https://github.com/libsidplayfp/libresidfp.git

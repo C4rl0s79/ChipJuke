@@ -78,4 +78,20 @@ struct PatternOptions {
                                               std::uint16_t subtrack,
                                               const PatternOptions& options = {});
 
+// Buduje wzorzec dla modulu trackerowego (MOD, XM, S3M, IT, MPTM...) przez przebieg offline
+// sekwencera libopenmpt (z pominieciem syntezy probek) i odczyt komorek wzorcow.
+// Kolejnosc i identyfikatory kanalow sa zgodne z ChannelLayout zwracanym przez MptDecoder::open().
+[[nodiscard]] Result<Pattern> buildModulePattern(std::span<const std::uint8_t> raw,
+                                                 const format::GmeHeaderInfo& modInfo,
+                                                 std::uint16_t subtrack,
+                                                 const PatternOptions& options = {});
+
+// Buduje wzorzec dla utworu Commodore 64 SID (PSID / RSID) przez przebieg offline libsidplayfp
+// i probkowanie rejestrow 1..3 ukladow MOS 6581 / CSG 8580.
+// Kolejnosc i identyfikatory kanalow sa zgodne z ChannelLayout zwracanym przez SidDecoder::open().
+[[nodiscard]] Result<Pattern> buildSidPattern(std::span<const std::uint8_t> raw,
+                                              const format::GmeHeaderInfo& sidInfo,
+                                              std::uint16_t subtrack,
+                                              const PatternOptions& options = {});
+
 } // namespace vgmplay::chipstate

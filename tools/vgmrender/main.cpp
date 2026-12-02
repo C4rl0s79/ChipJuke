@@ -102,8 +102,8 @@ int measureGaps(const std::string& in, double thr, bool listRows)
     auto track = loader::loadTrackFromFile(std::filesystem::path(in));
     if (!track.ok()) { std::fprintf(stderr, "load failed: %s\n", track.error().message.c_str()); return 1; }
     auto tp = std::make_shared<const loader::LoadedTrack>(std::move(track).value());
-    if (!tp->isVgm()) {
-        std::fprintf(stderr, "--gaps is only supported for VGM/VGZ tracks (input format: %.*s)\n",
+    if (!tp->isLibvgm()) {
+        std::fprintf(stderr, "--gaps is only supported for VGM/S98/DRO/GYM tracks (input format: %.*s)\n",
                      static_cast<int>(format::trackFormatName(tp->formatKind).size()),
                      format::trackFormatName(tp->formatKind).data());
         return 2;

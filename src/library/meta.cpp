@@ -88,7 +88,7 @@ Result<TrackMeta> readTrackMeta(const fs::path& path, const CancelToken& cancel,
         m.systemEn = t.gd3.systemEn; m.systemJp = t.gd3.systemJp;
         m.authorEn = t.gd3.authorEn; m.authorJp = t.gd3.authorJp;
         m.subtrackCount = t.subtrackCount;
-        if (t.isGme() && t.gme && t.gme->trackCount > 1) {
+        if ((t.isGme() || t.isModule() || t.isSid()) && t.gme && t.gme->trackCount > 1) {
             m.defaultSubtrack = t.gme->defaultSubtrack < t.gme->trackCount ? t.gme->defaultSubtrack : 0;
             m.subtracks.reserve(t.gme->trackCount);
             for (std::uint16_t i = 0; i < t.gme->trackCount; ++i) {
@@ -97,6 +97,8 @@ Result<TrackMeta> readTrackMeta(const fs::path& path, const CancelToken& cancel,
                 if (!st.title.empty()) sm.title = fsutil::sanitizeTitle(st.title);
                 else if (!t.gd3.gameEn.empty())
                     sm.title = fsutil::sanitizeTitle(t.gd3.gameEn + " #" + std::to_string(static_cast<unsigned>(i) + 1u));
+                else if (!t.gd3.trackEn.empty())
+                    sm.title = fsutil::sanitizeTitle(t.gd3.trackEn + " #" + std::to_string(static_cast<unsigned>(i) + 1u));
                 const std::uint64_t rawMs = st.hasLength ? st.durationMs : format::kDefaultGmeDurationMs;
                 sm.durationMs = fsutil::clampDurationMs(rawMs);
                 m.subtracks.push_back(std::move(sm));

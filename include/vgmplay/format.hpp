@@ -181,7 +181,47 @@ enum class TrackFormat : std::uint8_t {
     Nsfe,
     Sap,
     Spc,
+    Module,
+    S98,
+    Dro,
+    Gym,
+    Sid,
 };
+
+[[nodiscard]] constexpr bool isLibvgmExtraFormat(TrackFormat fmt) noexcept
+{
+    return fmt == TrackFormat::S98 || fmt == TrackFormat::Dro || fmt == TrackFormat::Gym;
+}
+
+[[nodiscard]] constexpr bool isLibvgmFormat(TrackFormat fmt) noexcept
+{
+    return fmt == TrackFormat::Vgm || isLibvgmExtraFormat(fmt);
+}
+
+[[nodiscard]] constexpr bool isGmeFormat(TrackFormat fmt) noexcept
+{
+    switch (fmt) {
+    case TrackFormat::Ay:
+    case TrackFormat::Gbs:
+    case TrackFormat::Hes:
+    case TrackFormat::Kss:
+    case TrackFormat::Nsf:
+    case TrackFormat::Nsfe:
+    case TrackFormat::Sap:
+    case TrackFormat::Spc: return true;
+    default: return false;
+    }
+}
+
+[[nodiscard]] constexpr bool isModuleFormat(TrackFormat fmt) noexcept
+{
+    return fmt == TrackFormat::Module;
+}
+
+[[nodiscard]] constexpr bool isSidFormat(TrackFormat fmt) noexcept
+{
+    return fmt == TrackFormat::Sid;
+}
 
 // Limit liczby podsciezek w pojedynczym pliku wielosciezkowym (HES/KSS maja maks. 256).
 inline constexpr std::uint16_t kMaxGmeSubtracks = 256;
@@ -211,6 +251,7 @@ struct GmeSubtrackInfo {
 
 struct GmeHeaderInfo {
     TrackFormat format = TrackFormat::Vgm;
+    std::string formatLabel;            // np. "MOD", "XM", "S3M", "IT" (dla TrackFormat::Module; inaczej puste)
     std::uint16_t trackCount = 0;       // >= 1, <= kMaxGmeSubtracks
     std::uint16_t defaultSubtrack = 0;  // 0-based (np. first_track - 1 w NSF/GBS)
     bool fixedTrackCount = false;       // true dla HES i KSCC (stale 256 sciezek bez listy w naglowku)
@@ -223,5 +264,30 @@ struct GmeHeaderInfo {
 // do libgme (obrona w glebi) i wyciaga metadane oraz liste podsciezek bez uzycia libgme.
 [[nodiscard]] Result<GmeHeaderInfo> parseGmeHeader(std::span<const std::uint8_t> file,
                                                    const Limits& limits = {});
+
+// Waliduje kontener modulu trackerowego (MOD, XM, S3M, IT, MPTM i pokrewne) przez libopenmpt
+// bez dekodowania probek PCM i wyciaga metadane oraz czasy/petle podsciezek.
+[[nodiscard]] Result<GmeHeaderInfo> parseModuleHeader(std::span<const std::uint8_t> file,
+                                                      const Limits& limits = {});
+
+// Waliduje naglowek pliku Commodore 64 SID (PSID / RSID v1..v4) przed przekazaniem do libsidplayfp
+// (obrona w glebi) i wyciaga metadane oraz liste podsciezek bez uruchamiania emulacji 6510.
+[[nodiscard]] Result<GmeHeaderInfo> parseSidHeader(std::span<const std::uint8_t> file,
+                                                   const Limits& limits = {});
+
+struct LibvgmExtraInfo {
+    TrackFormat format = TrackFormat::S98;
+    HeaderInfo header;
+    StreamReport stream;
+    Gd3Tag tags;
+    // Dla skompresowanych plikow GYMX (uncomprSize > 0): bezpiecznie rozpakowany bufor z wyzerowanym
+    // polem uncomprSize; pusty = wejscie jest juz nieskompresowane.
+    ByteBuffer unpackedGym;
+};
+
+// Waliduje naglowek, tablice urzadzen i strumien komend dla dodatkowych formatow libvgm (S98, DRO, GYM)
+// przed przekazaniem danych do S98Player / DROPlayer / GYMPlayer (obrona w glebi).
+[[nodiscard]] Result<LibvgmExtraInfo> parseLibvgmExtra(std::span<const std::uint8_t> file,
+                                                       const Limits& limits = {});
 
 } // namespace vgmplay::format

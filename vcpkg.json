@@ -16,6 +16,7 @@
     },
     "miniaudio",
     "zlib",
+    "libopenmpt",
     "nlohmann-json",
     "doctest"
   ]

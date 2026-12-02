@@ -14,6 +14,9 @@
 #include <utils/MemoryLoader.h>
 #include <player/playerbase.hpp>
 #include <player/playera.hpp>
+#include <player/droplayer.hpp>
+#include <player/gymplayer.hpp>
+#include <player/s98player.hpp>
 #include <player/vgmplayer.hpp>
 #if defined(_MSC_VER)
 #pragma warning(pop)

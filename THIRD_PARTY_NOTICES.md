@@ -14,6 +14,11 @@ więc paczka nie zawiera żadnych DLL.
 |---|---|---|
 | libvgm (Valley Bell), submoduł `external/libvgm`, commit c5c03a2c2514d38d2ab7b7e8dbd021af0b8292cb | mieszana (rdzenie emulacji: BSD-3-Clause, GPL-2.0+, LGPL-2.1+, MIT i inne; kod własny libvgm bez pliku LICENSE) | Szczegóły, lista rdzeni wyłączonych z budowania i ryzyka: [docs/licensing/libvgm-audit.md](docs/licensing/libvgm-audit.md). Zbudowany plik wykonywalny, który zawiera kod GPL, musi być udostępniany z kodem źródłowym. |
 | Game_Music_Emu / libgme (Shay Green, Michael Pyne i współautorzy), submoduł `external/game-music-emu` (0.6.6) | LGPL-2.1-or-later (+ rdzeń `ext/emu2413.c` Mitsutaka Okazaki na MIT; moduły VGM/GYM wyłączone) | `licenses/Game_Music_Emu-LICENSE.txt`; https://github.com/libgme/game-music-emu — użyte na warunkach kompatybilnych z GPL-2.0-only (LGPL 2.1 §3). |
+| libsidplayfp (Simon White, Antti Lankila, Leandro Nini i współautorzy), submoduł `external/libsidplayfp` (v3.1.2), commit b1e8f1deedf41d343123319237c0d008d72cbea7 | GPL-2.0-or-later | `licenses/libsidplayfp-COPYING.txt`; https://github.com/libsidplayfp/libsidplayfp — prekompilowane sterowniki 6502 (`cmake/libsidplayfp/*.bin`) pochodzą z oficjalnej paczki tej wersji; ich źródła (`*.a65`) są w submodule. |
+| libresidfp (Dag Lem, Antti Lankila, Leandro Nini), submoduł `external/libresidfp` (v1.3.0), commit 5393471a02a505ff43aa710148b2d35289b72c31 | GPL-2.0-or-later | `licenses/libresidfp-COPYING.txt`; https://github.com/libsidplayfp/libresidfp |
+| libopenmpt (vcpkg 0.8.7) | BSD-3-Clause | `licenses/libopenmpt-LICENSE.txt`; https://lib.openmpt.org |
+| mpg123 (vcpkg 1.33.7, zależność libopenmpt: MO3 z MP3) | LGPL-2.1 | `licenses/mpg123-LICENSE.txt`; https://mpg123.de — użyte na warunkach kompatybilnych z GPL-2.0-only (LGPL 2.1 §3). |
+| libogg (vcpkg 1.3.6), libvorbis (vcpkg 1.3.7) (zależności libopenmpt: próbki Vorbis/OGG) | BSD-3-Clause | `licenses/libogg-LICENSE.txt`, `licenses/libvorbis-LICENSE.txt`; https://xiph.org |
 | SDL3 (vcpkg 3.4.20) | zlib | `licenses/SDL3-LICENSE.txt`;  https://libsdl.org |
 | Dear ImGui (vcpkg 1.93.0) | MIT | `licenses/DearImGui-LICENSE.txt`;  https://github.com/ocornut/imgui |
 | miniaudio (vcpkg 0.11.26) | MIT-0 lub domena publiczna (do wyboru) | `licenses/miniaudio-LICENSE.txt`;  https://miniaud.io |
@@ -42,5 +47,7 @@ Rdzenie BSD-3-Clause i MIT wymagają zachowania not praw autorskich — pozostaj
 ## Pliki w paczce
 
 `licenses/`: `SDL3-LICENSE.txt`, `DearImGui-LICENSE.txt`, `miniaudio-LICENSE.txt`, `zlib-LICENSE.txt`,
-`nlohmann-json-LICENSE.txt`, `BIZUDGothic-OFL.txt`, `Game_Music_Emu-LICENSE.txt`, `libvgm-audit.md`. Pełny tekst GPL-2.0: `LICENSE`.
+`nlohmann-json-LICENSE.txt`, `BIZUDGothic-OFL.txt`, `Game_Music_Emu-LICENSE.txt`, `libopenmpt-LICENSE.txt`,
+`mpg123-LICENSE.txt`, `libogg-LICENSE.txt`, `libvorbis-LICENSE.txt`, `libsidplayfp-COPYING.txt`,
+`libresidfp-COPYING.txt`, `libvgm-audit.md`. Pełny tekst GPL-2.0: `LICENSE`.
 doctest (MIT) służy tylko do testów i nie wchodzi do paczki.
