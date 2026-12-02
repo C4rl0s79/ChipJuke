@@ -16,7 +16,7 @@ set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
 # Jedyne zrodlo prawdy dla wersji: VERSION ponizej + VGMPLAY_VERSION_SUFFIX (pre-release, np. "rc1";
 # pusty = wydanie finalne). Reszta (version.hpp, VERSIONINFO, nazwa paczki) jest z nich wyprowadzana.
 # vcpkg.json ("version-string") musi byc zgodny - sprawdza to sekcja "Wersja" nizej.
-project(vgmplay VERSION 1.0.0 LANGUAGES C CXX)
+project(vgmplay VERSION 1.1.0 LANGUAGES C CXX)
 set(VGMPLAY_VERSION_SUFFIX "")
 
 if(PROJECT_IS_TOP_LEVEL)

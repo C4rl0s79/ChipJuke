@@ -3,21 +3,7 @@
 Format: [Keep a Changelog](https://keepachangelog.com/). Versioning: [Semantic Versioning](https://semver.org/).
 Pre-release suffixes (`-rc1`) are stored in `VGMPLAY_VERSION_SUFFIX` in `CMakeLists.txt`.
 
-## [Unreleased]
-
-### Plan: domknięcie etapów 1–3 (moduły trackerowe, S98/DRO/GYM, SID) przed PR
-- Zmienia: licencje nowych składników w `licenses/` i `THIRD_PARTY_NOTICES.md` (libopenmpt, libogg, libvorbis,
-  mpg123, libsidplayfp, libresidfp), nowe submoduły w `SOURCE.txt` (`tools/package.ps1`), README, ten wpis.
-- NIE dotyka: logiki dekoderów i walidatorów (przegląd nie znalazł błędu wymagającego zmiany), PSF/xSF (etap 4,
-  bez kodu), katalogu `System.Collections.Hashtable/` (artefakt lokalny, poza commitem).
-
-### Plan: poprawki z code review PR #6
-- Zmienia: `sid_decoder.cpp` (fadeOut jak w GME, cień reSIDfp dla OSC3/ENV3 przy wyciszonym głosie 3, wykrywanie
-  szybkich zapisów próbek `$D418` przy wyciszonym Digi, przewijanie przez `clockDigital()` i przyrostowo do przodu),
-  `IDecoder::maxSyncSeekFrames()` + `ChannelScopeBank::syncOne` (synchronizacja kopii porcjami), zawijanie seeka
-  w `mpt_decoder.cpp`, limit 16 urządzeń S98 v2; testy regresji do każdej poprawki.
-- NIE dotyka: dekoderów VGM i GME (domyślne `maxSyncSeekFrames() == 0` zostawia ich synchronizację bez zmian),
-  pojedynczego seeka głównego dekodera SID wstecz (nadal emulacja od początku, ~2 s na 120 s utworu).
+## [1.1.0] - 2026-12-02
 
 ### Added
 - **Tracker modules** via libopenmpt 0.8.7 (MOD, XM, S3M, IT, MPTM and ~40 other formats, also `.gz`):

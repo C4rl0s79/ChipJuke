@@ -5,7 +5,7 @@
 > uruchomieniu przenoszone do `%APPDATA%\ChipJuke`.
 
 ChipJuke to odtwarzacz muzyki chiptune (VGM / VGZ, S98, DRO, GYM, Commodore 64 SID, moduły trackerowe MOD / XM / S3M / IT
-oraz NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) w stylu trackera dla Windows. Wersja 1.0.0.
+oraz NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) w stylu trackera dla Windows. Wersja 1.1.0.
 Licencja: GPL-2.0-only. Angielski opis projektu: [README.md](../README.md).
 
 ## Wymagania
