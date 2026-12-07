@@ -46,6 +46,7 @@ struct LoadedTrack {
     [[nodiscard]] bool isGme() const noexcept { return format::isGmeFormat(formatKind); }
     [[nodiscard]] bool isModule() const noexcept { return format::isModuleFormat(formatKind); }
     [[nodiscard]] bool isSid() const noexcept { return format::isSidFormat(formatKind); }
+    [[nodiscard]] bool isPsf() const noexcept { return format::isPsfFormat(formatKind); }
 
     // Widok surowych bajtow BEZ paddingu (header.fileSize).
     [[nodiscard]] std::span<const std::uint8_t> raw() const noexcept

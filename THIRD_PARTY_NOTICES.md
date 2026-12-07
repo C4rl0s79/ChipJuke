@@ -16,6 +16,7 @@ więc paczka nie zawiera żadnych DLL.
 | Game_Music_Emu / libgme (Shay Green, Michael Pyne i współautorzy), submoduł `external/game-music-emu` (0.6.6) | LGPL-2.1-or-later (+ rdzeń `ext/emu2413.c` Mitsutaka Okazaki na MIT; moduły VGM/GYM wyłączone) | `licenses/Game_Music_Emu-LICENSE.txt`; https://github.com/libgme/game-music-emu — użyte na warunkach kompatybilnych z GPL-2.0-only (LGPL 2.1 §3). |
 | libsidplayfp (Simon White, Antti Lankila, Leandro Nini i współautorzy), submoduł `external/libsidplayfp` (v3.1.2), commit b1e8f1deedf41d343123319237c0d008d72cbea7 | GPL-2.0-or-later | `licenses/libsidplayfp-COPYING.txt`; https://github.com/libsidplayfp/libsidplayfp — prekompilowane sterowniki 6502 (`cmake/libsidplayfp/*.bin`) pochodzą z oficjalnej paczki tej wersji; ich źródła (`*.a65`) są w submodule. |
 | libresidfp (Dag Lem, Antti Lankila, Leandro Nini), submoduł `external/libresidfp` (v1.3.0), commit 5393471a02a505ff43aa710148b2d35289b72c31 | GPL-2.0-or-later | `licenses/libresidfp-COPYING.txt`; https://github.com/libsidplayfp/libresidfp |
+| libupse (William Pitcock, PCSX Team, Pete Bernert — P.E.Op.S. SPU), submoduł `external/libupse`, commit 0cc4884 | GPL-2.0 | `licenses/libupse-LICENSE.txt`; https://github.com/kode54/libupse — przypięty do commitu `0cc4884` (wersja z rdzeniem P.E.Op.S. SPU na GPL-2.0, przed wprowadzeniem kodu Neill na GPL-3.0); kompilowany jest wyłącznie rdzeń PS1 (MIPS R3000A + SPU) bez własnego parsera xSF. |
 | libopenmpt (vcpkg 0.8.7) | BSD-3-Clause | `licenses/libopenmpt-LICENSE.txt`; https://lib.openmpt.org |
 | mpg123 (vcpkg 1.33.7, zależność libopenmpt: MO3 z MP3) | LGPL-2.1 | `licenses/mpg123-LICENSE.txt`; https://mpg123.de — użyte na warunkach kompatybilnych z GPL-2.0-only (LGPL 2.1 §3). |
 | libogg (vcpkg 1.3.6), libvorbis (vcpkg 1.3.7) (zależności libopenmpt: próbki Vorbis/OGG) | BSD-3-Clause | `licenses/libogg-LICENSE.txt`, `licenses/libvorbis-LICENSE.txt`; https://xiph.org |
@@ -49,5 +50,5 @@ Rdzenie BSD-3-Clause i MIT wymagają zachowania not praw autorskich — pozostaj
 `licenses/`: `SDL3-LICENSE.txt`, `DearImGui-LICENSE.txt`, `miniaudio-LICENSE.txt`, `zlib-LICENSE.txt`,
 `nlohmann-json-LICENSE.txt`, `BIZUDGothic-OFL.txt`, `Game_Music_Emu-LICENSE.txt`, `libopenmpt-LICENSE.txt`,
 `mpg123-LICENSE.txt`, `libogg-LICENSE.txt`, `libvorbis-LICENSE.txt`, `libsidplayfp-COPYING.txt`,
-`libresidfp-COPYING.txt`, `libvgm-audit.md`. Pełny tekst GPL-2.0: `LICENSE`.
+`libresidfp-COPYING.txt`, `libupse-LICENSE.txt`, `libvgm-audit.md`. Pełny tekst GPL-2.0: `LICENSE`.
 doctest (MIT) służy tylko do testów i nie wchodzi do paczki.

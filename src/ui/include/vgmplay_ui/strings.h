@@ -227,6 +227,9 @@ enum class Str {
     HkSaveHere,
     HkClose,
     HkOpenDir,
+    SetLayout,
+    SetLayoutClassic,
+    SetLayoutCompact,
     Count
 };
 

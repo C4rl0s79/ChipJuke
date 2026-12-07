@@ -186,6 +186,7 @@ enum class TrackFormat : std::uint8_t {
     Dro,
     Gym,
     Sid,
+    Psf,
 };
 
 [[nodiscard]] constexpr bool isLibvgmExtraFormat(TrackFormat fmt) noexcept
@@ -221,6 +222,11 @@ enum class TrackFormat : std::uint8_t {
 [[nodiscard]] constexpr bool isSidFormat(TrackFormat fmt) noexcept
 {
     return fmt == TrackFormat::Sid;
+}
+
+[[nodiscard]] constexpr bool isPsfFormat(TrackFormat fmt) noexcept
+{
+    return fmt == TrackFormat::Psf;
 }
 
 // Limit liczby podsciezek w pojedynczym pliku wielosciezkowym (HES/KSS maja maks. 256).
@@ -274,6 +280,39 @@ struct GmeHeaderInfo {
 // (obrona w glebi) i wyciaga metadane oraz liste podsciezek bez uruchamiania emulacji 6510.
 [[nodiscard]] Result<GmeHeaderInfo> parseSidHeader(std::span<const std::uint8_t> file,
                                                    const Limits& limits = {});
+
+// Limit rozmiaru rozpakowanego PS-X EXE wewnatrz pliku PSF1 (PS1 ma 2 MiB RAM + 2 KiB naglowka).
+inline constexpr std::uint64_t kMaxPsfExeBytes = 4ull << 20;
+
+// Zwalidowany kontener PlayStation 1 PSF (xSF wersja 0x01) z rozpakowanym PS-X EXE i metadanymi [TAG].
+struct PsfContainer {
+    GmeHeaderInfo info;                 // metadane GD3, dlugosc, fade (trackCount = 1)
+    std::uint32_t pc0 = 0;
+    std::uint32_t gp0 = 0;
+    std::uint32_t sp0 = 0x801FFF00u;
+    std::uint32_t textAddr = 0;
+    std::uint32_t textSize = 0;
+    std::uint32_t refreshHz = 60;       // 50 (PAL) lub 60 (NTSC)
+    bool hasExplicitRefresh = false;
+    float volume = 1.0f;                // mnoznik glosnosci z tagu [TAG] volume (domyslnie 1.0)
+    std::string primaryLib;             // tag _lib (np. "game.psflib"), pusty dla samodzielnych .psf
+    std::vector<std::string> auxLibs;   // tagi _lib2 .. _lib9
+    std::string sanitizedTagsRaw;       // zserializowane tagi bez _lib* (do pakowania scalonego PSF)
+    ByteBuffer exeBytes;                // pelny rozpakowany bufor PS-X EXE (>= 0x800 B)
+};
+
+// Szybka walidacja kontenera PSF1 i wyciagniecie metadanych (dla skanera biblioteki i loader'a).
+[[nodiscard]] Result<GmeHeaderInfo> parsePsfHeader(std::span<const std::uint8_t> file,
+                                                   const Limits& limits = {});
+
+// Pelne parsowanie i walidacja kontenera PSF1 (w tym CRC32, dekompresja zlib i naglowek PS-X EXE).
+[[nodiscard]] Result<PsfContainer> parsePsfContainer(std::span<const std::uint8_t> file,
+                                                     const Limits& limits = {});
+
+// Pakuje rozpakowany obraz PS-X EXE i opcjonalny blok tagow (bez prefiksu "[TAG]") do
+// samodzielnego kontenera PSF\x01 (uzywane przez loader po scaleniu .minipsf + .psflib).
+[[nodiscard]] Result<ByteBuffer> packPsf1(std::span<const std::uint8_t> exeBytes,
+                                          std::string_view tagsBlock);
 
 struct LibvgmExtraInfo {
     TrackFormat format = TrackFormat::S98;

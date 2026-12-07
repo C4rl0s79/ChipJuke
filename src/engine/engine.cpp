@@ -182,7 +182,7 @@ struct Engine::Impl {
             const format::GmeSubtrackInfo& st = track->gme->subtracks[track->subtrack];
             tl = computeModuleTimeline(st, dcfg.loopCount, dcfg.sampleRate, dcfg.fadeMs,
                                        dcfg.nonLoopEnd, dcfg.endSilenceMs, dcfg.defaultTrackSeconds);
-        } else if ((track->isGme() || track->isSid()) && track->gme && track->subtrack < track->gme->subtracks.size()) {
+        } else if ((track->isGme() || track->isSid() || track->isPsf()) && track->gme && track->subtrack < track->gme->subtracks.size()) {
             format::GmeSubtrackInfo st = track->gme->subtracks[track->subtrack];
             if (!st.hasLength && ti.loopFrames > 0) {
                 st.introMs = ti.introFrames * 1000ull / dcfg.sampleRate;

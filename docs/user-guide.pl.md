@@ -78,12 +78,13 @@ instrumenty z ROM-u są ciche.
 | DRO | `.dro` | zapis DOSBox dla AdLib / Sound Blaster (OPL2 / dual OPL2 / OPL3); libvgm |
 | GYM / GYMX | `.gym` | Sega Mega Drive (YM2612 + SN76489), także spakowany GYMX; libvgm |
 | SID | `.sid`, `.psid`, `.rsid` | Commodore 64, PSID / RSID v1–v4, do 3 układów SID; libsidplayfp |
+| PSF (PlayStation 1) | `.psf`, `.minipsf` (+ `.psflib`) | Sony PlayStation 1 (MIPS R3000A + 24-głosowy Sony SPU); libupse |
 | Moduły trackerowe | `.mod`, `.xm`, `.s3m`, `.it`, `.mptm`, `.med`, `.mo3`, `.669`, `.okt`, `.umx` i ok. 30 innych | libopenmpt |
 | Game Music Emu | `.nsf`, `.nsfe`, `.spc`, `.gbs`, `.hes`, `.ay`, `.kss`, `.sap` | libgme |
 
-Pliki VGM, S98, DRO, GYM, SID, formaty Game Music Emu oraz MOD / XM / S3M / IT / MPTM można też otworzyć spakowane
-gzipem (np. `.sid.gz`, `.xm.gz`, `.s98.gz`). Okno Ctrl+O ma osobne
-filtry dla VGM / S98 / DRO / GYM, SID, Game Music Emu i modułów trackerowych.
+Pliki VGM, S98, DRO, GYM, SID, PSF, formaty Game Music Emu oraz MOD / XM / S3M / IT / MPTM można też otworzyć spakowane
+gzipem (np. `.sid.gz`, `.psf.gz`, `.xm.gz`, `.s98.gz`). Okno Ctrl+O ma osobne
+filtry dla VGM / S98 / DRO / GYM, SID, PlayStation PSF, Game Music Emu i modułów trackerowych.
 
 **S98, DRO, GYM.** Grają przez te same rdzenie co VGM, więc Wzorzec pokazuje nuty układów FM, OPL i PSG, a wyciszanie
 kanałów działa tak samo. Pliki nie mają podutworów. Przed odtworzeniem program sprawdza plik (nagłówek, tablicę układów,
@@ -99,6 +100,12 @@ utwory RSID wymagające BASIC-a C64 oraz PSID w formacie Compute! MUS. Tytuły z
 Każdy kanał modułu można wyciszyć lub wybrać solo; moduły z więcej niż 32 kanałami są dzielone na grupy po 32.
 Długość i pętla (skok `Bxx` lub pozycja restartu) są odczytywane z modułu. Moduły z kilkoma podutworami rozwijają się
 na playliście jak NSF. Formaty Amigi (MOD) grają z emulacją filtra Amigi.
+
+**PSF (PlayStation 1).** Obsługuje samodzielne pliki `.psf` oraz pary `.minipsf` + `.psflib` (tagi `_lib` oraz `_lib2`..`_lib9`,
+szukane wyłącznie w tym samym katalogu co `.minipsf`, z blokadą ścieżek wychodzących poza katalog i dowiązań symbolicznych).
+Wzorzec pokazuje nuty, instrumenty (adresy próbek ADPCM) i głośność wszystkich 24 głosów Sony SPU, a każdy z 24 głosów
+można indywidualnie wyciszyć lub wybrać solo. Metadane (`title`, `artist`, `game`, `year`, `length`, `fade`, `volume`,
+`_refresh`) są odczytywane z sekcji `[TAG]`. Obsługiwany jest wyłącznie PlayStation 1 PSF (`PSF\x01`); PSF2 (`0x02`) nie jest obsługiwany.
 
 ## Sterowanie — klawiatura
 

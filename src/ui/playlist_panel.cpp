@@ -5,6 +5,7 @@
 
 #include "screen_util.h"
 #include "vgmplay_ui/format.h"
+#include "vgmplay_ui/layout_config.h"
 #include "vgmplay_ui/strings.h"
 #include "vgmplay_ui/theme.h"
 
@@ -122,6 +123,18 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
 {
     const Palette& p = palette();
     if (!beginPanel("##playlist", x, y, w, h)) { ImGui::End(); return; }
+    const bool compact = view.settings && view.settings->ui.layout == settings::UiLayout::Compact;
+    struct FontGuard {
+        bool pushed = false;
+        explicit FontGuard(bool on)
+        {
+            if (on) {
+                ImGui::PushFont(nullptr, ImGui::GetFontSize() * CompactLayoutConfig::FONT_SCALE);
+                pushed = true;
+            }
+        }
+        ~FontGuard() { if (pushed) ImGui::PopFont(); }
+    } fontGuard(compact);
     if (clickedInside()) nav.setFocus(Panel::Playlist);
     pGrid_.begin();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -147,12 +160,16 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
             dl->AddText(ImVec2(wp.x + w - hw - 8.0f * dpi, wp.y + 2.0f * dpi), col32(p.text), hint);
     }
 
+    // W ukladzie Compact (gorny pas): menu playlist po lewej, a tytuly utworow obok nich po prawej (w jednym pasie).
+    const bool sideBySide = compact && w >= lh * 30.0f;
+    const float ctrlW = sideBySide ? std::clamp(w * 0.48f, lh * 16.0f, lh * 32.0f) : w;
+
     // ---- sterowanie (zawijane przyciski) ----
     const float btnH = lh + 4.0f * dpi;
     ButtonFlow flow;
     flow.dl = dl;
     flow.x0 = wp.x + 4.0f * dpi;
-    flow.right = wp.x + w - 4.0f * dpi;
+    flow.right = wp.x + ctrlW - 4.0f * dpi;
     flow.cx = flow.x0;
     flow.cy = wp.y + bar + 3.0f * dpi;
     flow.h = btnH;
@@ -224,15 +241,20 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
     const bool listActive = focused && pGrid_.row == 2;
 
     // ---- lista ----
-    const float listTop = flow.bottom() + 4.0f * dpi;
+    if (sideBySide) {
+        const float sepX = wp.x + ctrlW;
+        dl->AddLine(ImVec2(sepX, wp.y + bar + 2.0f * dpi), ImVec2(sepX, wp.y + h - 2.0f * dpi), col32(p.border));
+    }
+    const float listTop = sideBySide ? (wp.y + bar + 2.0f * dpi) : (flow.bottom() + 4.0f * dpi);
     const float listBottom = wp.y + h - 3.0f * dpi;
     const float rowH = lh + 2.0f * dpi;
     plVisible_ = std::max(1, static_cast<int>((listBottom - listTop) / rowH));
-    const float lx0 = wp.x + 2.0f * dpi, lx1 = wp.x + w - 6.0f * dpi;
+    const float lx0 = sideBySide ? (wp.x + ctrlW + 4.0f * dpi) : (wp.x + 2.0f * dpi);
+    const float lx1 = wp.x + w - 6.0f * dpi;
 
     if (!pl || n == 0) {
         const char* msg = view.playlistsLoading ? tr(Str::PlLoadingLists) : tr(Str::PlEmpty);
-        clippedText(dl, wp.x + 6.0f * dpi, wp.x + w - 4.0f * dpi, listTop + dpi, col32(p.textDim), msg);
+        clippedText(dl, lx0 + 4.0f * dpi, lx1, listTop + dpi, col32(p.textDim), msg);
         if (!pl) { plSel_ = 0; }
         pGrid_.end();
         ImGui::End();

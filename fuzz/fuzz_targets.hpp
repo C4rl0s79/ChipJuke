@@ -403,4 +403,47 @@ inline bool runSid(Bytes in)
     return true;
 }
 
+// Cel 15: pre-walidacja PlayStation 1 PSF (parsePsfContainer) + PsfDecoder + buildPsfPattern.
+inline bool runPsf(Bytes in)
+{
+    const auto lim = smallLimits();
+    auto d = format::decompressIfGzip(in, lim);
+    if (!d) return true;
+    const auto& raw = d.value().bytes;
+    auto pc = format::parsePsfContainer(raw, lim);
+    if (!pc) return true;
+    const auto& info = pc.value().info;
+    if (info.trackCount != 1 || info.subtracks.size() != 1)
+        return false;
+    for (const std::string* f : {&info.tags.trackEn, &info.tags.gameEn, &info.tags.systemEn,
+                                 &info.tags.authorEn, &info.tags.releaseDate, &info.tags.converter,
+                                 &info.tags.notes}) {
+        if (f->size() > lim.maxTagFieldBytes) return false;
+    }
+    auto dec = engine::makePsfDecoder();
+    DecoderConfig cfg;
+    cfg.sampleRate = 44100;
+    cfg.loopCount = 1;
+    cfg.fadeMs = 50;
+    cfg.defaultTrackSeconds = 1;
+    cfg.subtrack = 0;
+    if (!dec->open(raw, cfg).ok()) return true;
+    if (!dec->start().ok()) return true;
+    std::vector<float> buf(2u * kMaxBlockFrames);
+    for (int step = 0; step < 3; ++step) {
+        const auto r = dec->render(buf.data(), kMaxBlockFrames, nullptr);
+        if (r.ended || r.frames == 0) break;
+    }
+    chipstate::PatternOptions opt;
+    opt.rowTicks = 2205;
+    opt.maxRows = 8;
+    auto pat = chipstate::buildPsfPattern(raw, info, 0, opt);
+    if (pat.ok()) {
+        const auto& p = pat.value();
+        if (p.cells.size() != static_cast<std::size_t>(p.rowCount) * p.channels.size())
+            return false;
+    }
+    return true;
+}
+
 } // namespace vgmplay::fuzz

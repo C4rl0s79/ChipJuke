@@ -22,7 +22,7 @@ using namespace detail;
 
 namespace {
 
-constexpr int kSettingsRows = 11;   // 0 audio, 1..7 odtwarzanie/UI, 8 sciezki sieciowe, 9 podpowiedzi, 10 przypisania
+constexpr int kSettingsRows = 12;   // 0 audio, 1..7 odtwarzanie/UI, 8 sciezki sieciowe, 9 podpowiedzi, 10 przypisania, 11 uklad okna
 
 std::string fmt1(const char* f, const char* a)
 {
@@ -115,6 +115,8 @@ void PlayerScreen::changeSetting(int row, int dir, const PlayerView& view, Playe
         s.library.allowNetworkPaths = false;
         break;
     case 9: s.ui.showButtonHints = !s.ui.showButtonHints; break;
+    case 11: s.ui.layout = s.ui.layout == settings::UiLayout::Classic ? settings::UiLayout::Compact
+                                                                      : settings::UiLayout::Classic; break;
     default: return;
     }
     actions.applySettings(s);
@@ -259,6 +261,9 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
                                          (view.networkForcedByFlag ? "  (" + std::string(tr(Str::SetNetworkForced)) + ")" : std::string()), true});
     rows.push_back({Str::SetHints, tr(s.ui.showButtonHints ? Str::SetHintsAlways : Str::SetHintsPadOnly), true});
     rows.push_back({Str::SetBindings, tr(Str::SetBindingsOpen), false});
+    rows.push_back({Str::SetLayout,
+                    tr(s.ui.layout == settings::UiLayout::Compact ? Str::SetLayoutCompact : Str::SetLayoutClassic),
+                    true});
 
     float ry = y0 + bar + lh * 0.6f;
     for (int i = 0; i < kSettingsRows; ++i) {

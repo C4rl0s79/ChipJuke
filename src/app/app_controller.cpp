@@ -215,7 +215,7 @@ AppController::PatternDone AppController::buildPatternJob(const PatternJob& job)
                                                   ui::framesToTicks(ti.introFrames, job.sampleRate),
                                                   ti.loopFrames > 0, job.rowTicks);
             }
-        } else if (job.track && (job.track->isGme() || job.track->isModule() || job.track->isSid())) {
+        } else if (job.track && (job.track->isGme() || job.track->isModule() || job.track->isSid() || job.track->isPsf())) {
             const std::uint32_t rt = job.rowTicks ? job.rowTicks : ui::kDefaultRowTicks;
             if (job.track->gme) {
                 chipstate::PatternOptions opt;
@@ -224,6 +224,8 @@ AppController::PatternDone AppController::buildPatternJob(const PatternJob& job)
                              ? chipstate::buildModulePattern(job.track->raw(), *job.track->gme, job.track->subtrack, opt)
                          : job.track->isSid()
                              ? chipstate::buildSidPattern(job.track->raw(), *job.track->gme, job.track->subtrack, opt)
+                         : job.track->isPsf()
+                             ? chipstate::buildPsfPattern(job.track->raw(), *job.track->gme, job.track->subtrack, opt)
                              : chipstate::buildGmePattern(job.track->raw(), *job.track->gme, job.track->subtrack, opt);
                 if (r.ok()) out.pattern = std::make_shared<const chipstate::Pattern>(std::move(r.value()));
             }

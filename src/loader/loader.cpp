@@ -3,8 +3,12 @@
 #include "vgmplay/loader.hpp"
 
 #include <algorithm>
+#include <cstring>
+#include <limits>
 #include <new>
+#include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #if defined(_WIN32)
@@ -46,10 +50,237 @@ namespace {
     return (ms / 1000ull) * format::kVgmSampleRate + (ms % 1000ull) * format::kVgmSampleRate / 1000ull;
 }
 
+Result<ByteBuffer> readFile(const std::filesystem::path& path, const format::Limits& limits,
+                            const CancelToken& cancel, bool rejectReparsePoint = false);
+
+[[nodiscard]] bool isSafeSiblingFilename(std::string_view name) noexcept
+{
+    if (name.empty() || name.size() > 255) return false;
+    if (name == "." || name == "..") return false;
+    for (unsigned char c : name) {
+        if (c < 0x20 || c == 0x7F || c == '/' || c == '\\' || c == ':') return false;
+    }
+    return true;
+}
+
+[[nodiscard]] std::string toLowerAscii(std::string_view s)
+{
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (c >= 'A' && c <= 'Z') out.push_back(static_cast<char>(c - 'A' + 'a'));
+        else out.push_back(c);
+    }
+    return out;
+}
+
+[[nodiscard]] std::filesystem::path utf8FilenameToPath(std::string_view name)
+{
+#if defined(_WIN32)
+    if (name.empty()) return {};
+    const int needed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name.data(),
+                                           static_cast<int>(name.size()), nullptr, 0);
+    if (needed > 0) {
+        std::wstring w(static_cast<std::size_t>(needed), L'\0');
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name.data(),
+                            static_cast<int>(name.size()), w.data(), needed);
+        return std::filesystem::path(std::move(w));
+    }
+    // Fallback Latin-1 dla starych plikow PSF ze znakami 0x80..0xFF.
+    std::wstring w;
+    w.reserve(name.size());
+    for (unsigned char c : name) w.push_back(static_cast<wchar_t>(c));
+    return std::filesystem::path(std::move(w));
+#else
+    return std::filesystem::path(std::string(name));
+#endif
+}
+
+struct PsfRamOverlay {
+    static constexpr std::size_t kRamSize = 0x00200000u; // 2 MiB PS1 RAM
+    ByteBuffer ram;
+    std::uint32_t minOff = 0x00200000u;
+    std::uint32_t maxEnd = 0;
+
+    PsfRamOverlay() : ram(kRamSize, 0) {}
+
+    void applyExe(const format::PsfContainer& c) noexcept
+    {
+        if (c.exeBytes.size() <= 0x800u || c.textSize == 0) return;
+        const std::size_t avail = std::min<std::size_t>(c.textSize, c.exeBytes.size() - 0x800u);
+        std::uint32_t addr = c.textAddr & 0x001FFFFFu;
+        const std::uint8_t* src = c.exeBytes.data() + 0x800u;
+        std::size_t rem = avail;
+        while (rem > 0) {
+            const std::size_t chunk = std::min<std::size_t>(rem, kRamSize - addr);
+            std::memcpy(ram.data() + addr, src, chunk);
+            if (addr < minOff) minOff = addr;
+            if (addr + static_cast<std::uint32_t>(chunk) > maxEnd)
+                maxEnd = addr + static_cast<std::uint32_t>(chunk);
+            src += chunk;
+            rem -= chunk;
+            addr = 0; // ewentualne zawiniecie 2 MiB
+        }
+    }
+};
+
+constexpr int kMaxPsfLibDepth = 4;
+constexpr std::size_t kMaxPsfLibs = 16;
+
+struct PsfInheritedMeta {
+    std::uint32_t pc0 = 0;
+    std::uint32_t gp0 = 0;
+    std::uint32_t sp0 = 0;
+    std::uint32_t refreshHz = 60;
+    bool hasRefresh = false;
+};
+
+[[nodiscard]] std::uint32_t readLe32(const std::uint8_t* p) noexcept
+{
+    return static_cast<std::uint32_t>(p[0]) |
+           (static_cast<std::uint32_t>(p[1]) << 8) |
+           (static_cast<std::uint32_t>(p[2]) << 16) |
+           (static_cast<std::uint32_t>(p[3]) << 24);
+}
+
+[[nodiscard]] std::string pathFilenameUtf8(const std::filesystem::path& p)
+{
+    const auto u8 = p.filename().u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
+Result<void> loadPsfLibRecursive(const std::filesystem::path& dir, std::string_view libName,
+                                 int depth, bool isPrimaryChain, std::set<std::string>& visited,
+                                 std::size_t& loadedLibCount, std::uint64_t& totalBytes,
+                                 const format::Limits& limits, const CancelToken& cancel,
+                                 PsfRamOverlay& overlay, PsfInheritedMeta& inherited)
+{
+    if (cancel.isCancelled()) return cancelled();
+    if (depth > kMaxPsfLibDepth)
+        return makeError(ErrorCode::BadHeader, "PSF _lib nesting depth exceeds maximum (4)");
+    if (++loadedLibCount > kMaxPsfLibs)
+        return makeError(ErrorCode::LimitExceeded, "too many PSF _lib references (limit 16)");
+    if (!isSafeSiblingFilename(libName))
+        return makeError(ErrorCode::PathRejected, "unsafe PSF _lib filename (must be a plain filename in the same directory)");
+
+    const std::string key = toLowerAscii(libName);
+    if (!visited.insert(key).second)
+        return makeError(ErrorCode::BadHeader, "circular PSF _lib reference detected");
+
+    const std::filesystem::path libPath = dir / utf8FilenameToPath(libName);
+    auto rawRes = readFile(libPath, limits, cancel, /*rejectReparsePoint=*/true);
+    if (!rawRes) return rawRes.error();
+    ByteBuffer raw = std::move(rawRes).value();
+    if (isGzipMagic(raw)) {
+        auto decRes = format::decompressIfGzip(raw, limits);
+        if (!decRes) return decRes.error();
+        raw = std::move(decRes.value().bytes);
+    }
+    auto contRes = format::parsePsfContainer(raw, limits);
+    if (!contRes) return contRes.error();
+    const format::PsfContainer& libCont = contRes.value();
+
+    totalBytes += libCont.exeBytes.size();
+    if (totalBytes > limits.maxDecompressedBytes)
+        return makeError(ErrorCode::TooLarge, "combined PSF + _lib decompressed size exceeds limit");
+
+    if (libCont.hasExplicitRefresh && !inherited.hasRefresh) {
+        inherited.refreshHz = libCont.refreshHz;
+        inherited.hasRefresh = true;
+    }
+
+    // Kolejnosc jak w specyfikacji xSF / upse_loader_psf1: najpierw _lib bazy, potem obecna biblioteka, potem _lib2..9.
+    if (!libCont.primaryLib.empty()) {
+        auto r = loadPsfLibRecursive(dir, libCont.primaryLib, depth + 1, isPrimaryChain, visited,
+                                     loadedLibCount, totalBytes, limits, cancel, overlay, inherited);
+        if (!r) return r.error();
+    }
+    if (isPrimaryChain) {
+        if (libCont.pc0 != 0) inherited.pc0 = libCont.pc0;
+        if (libCont.gp0 != 0) inherited.gp0 = libCont.gp0;
+        if (libCont.exeBytes.size() >= 0x34u) {
+            const std::uint32_t rawSp = readLe32(libCont.exeBytes.data() + 0x30u);
+            if (rawSp != 0) inherited.sp0 = rawSp;
+        }
+    }
+    overlay.applyExe(libCont);
+    for (const std::string& aux : libCont.auxLibs) {
+        auto r = loadPsfLibRecursive(dir, aux, depth + 1, /*isPrimaryChain=*/false, visited,
+                                     loadedLibCount, totalBytes, limits, cancel, overlay, inherited);
+        if (!r) return r.error();
+    }
+    visited.erase(key);
+    return {};
+}
+
+void writeLe32(std::uint8_t* p, std::uint32_t v) noexcept
+{
+    p[0] = static_cast<std::uint8_t>(v & 0xFFu);
+    p[1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    p[2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+    p[3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+}
+
+// Scala .minipsf + .psflib w jeden samowystarczalny kontener PSF\x01 w pamieci.
+Result<ByteBuffer> mergePsfWithLibs(const format::PsfContainer& root, const std::filesystem::path& path,
+                                    const format::Limits& limits, const CancelToken& cancel)
+{
+    const std::filesystem::path dir = path.parent_path();
+    PsfRamOverlay overlay;
+    std::set<std::string> visited;
+    if (!path.filename().empty()) {
+        visited.insert(toLowerAscii(pathFilenameUtf8(path)));
+    }
+    std::size_t loadedLibCount = 0;
+    std::uint64_t totalBytes = root.exeBytes.size();
+    PsfInheritedMeta inherited;
+    inherited.refreshHz = root.refreshHz;
+    inherited.hasRefresh = root.hasExplicitRefresh;
+
+    if (!root.primaryLib.empty()) {
+        auto r = loadPsfLibRecursive(dir, root.primaryLib, 1, /*isPrimaryChain=*/true, visited,
+                                     loadedLibCount, totalBytes, limits, cancel, overlay, inherited);
+        if (!r) return r.error();
+    }
+    overlay.applyExe(root);
+    for (const std::string& aux : root.auxLibs) {
+        auto r = loadPsfLibRecursive(dir, aux, 1, /*isPrimaryChain=*/false, visited,
+                                     loadedLibCount, totalBytes, limits, cancel, overlay, inherited);
+        if (!r) return r.error();
+    }
+
+    const std::uint32_t finalPc0 = root.pc0 != 0 ? root.pc0 : inherited.pc0;
+    const std::uint32_t finalGp0 = root.gp0 != 0 ? root.gp0 : inherited.gp0;
+    const std::uint32_t rootRawSp = root.exeBytes.size() >= 0x34u ? readLe32(root.exeBytes.data() + 0x30u) : 0u;
+    const std::uint32_t finalSp0 = rootRawSp != 0 ? rootRawSp : (inherited.sp0 != 0 ? inherited.sp0 : 0x801FFF00u);
+    if (finalPc0 == 0)
+        return makeError(ErrorCode::BadHeader, "merged PSF + _lib has no valid entry point (pc0 == 0)");
+
+    const std::uint32_t segStart = (overlay.maxEnd > overlay.minOff) ? overlay.minOff : (root.textAddr & 0x001FFFFFu);
+    const std::uint32_t segSize = (overlay.maxEnd > overlay.minOff) ? (overlay.maxEnd - overlay.minOff) : 0u;
+
+    ByteBuffer mergedExe(0x800u + segSize, 0);
+    std::memcpy(mergedExe.data(), root.exeBytes.data(), 0x800u);
+    writeLe32(mergedExe.data() + 0x10, finalPc0);
+    writeLe32(mergedExe.data() + 0x14, finalGp0);
+    writeLe32(mergedExe.data() + 0x18, 0x80000000u | segStart);
+    writeLe32(mergedExe.data() + 0x1C, segSize);
+    writeLe32(mergedExe.data() + 0x30, finalSp0);
+    if (segSize > 0) {
+        std::memcpy(mergedExe.data() + 0x800u, overlay.ram.data() + segStart, segSize);
+    }
+
+    std::string tags = root.sanitizedTagsRaw;
+    if (!root.hasExplicitRefresh && inherited.hasRefresh) {
+        tags += "_refresh=" + std::to_string(inherited.refreshHz) + "\n";
+    }
+    return format::packPsf1(mergedExe, tags);
+}
+
 // Wspolna czesc: dane (juz w pamieci) -> LoadedTrack. `owned` (jesli nie null) jest przejmowany bez kopii.
 Result<LoadedTrack> loadImpl(std::span<const std::uint8_t> input, ByteBuffer* owned,
                              const std::filesystem::path& path, const format::Limits& limits,
-                             const CancelToken& cancel, std::uint16_t subtrack)
+                             const CancelToken& cancel, std::uint16_t subtrack, bool allowDiskLibs)
 {
     if (cancel.isCancelled()) return cancelled();
 
@@ -72,6 +303,43 @@ Result<LoadedTrack> loadImpl(std::span<const std::uint8_t> input, ByteBuffer* ow
         return makeError(ErrorCode::BadSignature, "nested gzip is not supported", 0);
 
     const auto fmt = format::identifyTrackFormat(dec.bytes);
+    if (fmt && format::isPsfFormat(*fmt)) {
+        if (subtrack == kDefaultSubtrack) subtrack = 0;
+        if (subtrack != 0)
+            return makeError(ErrorCode::InvalidArgument, "PSF tracks do not have subtracks");
+        auto contRes = format::parsePsfContainer(dec.bytes, limits);
+        if (!contRes) return contRes.error();
+        if (cancel.isCancelled()) return cancelled();
+        format::PsfContainer cont = std::move(contRes).value();
+
+        const bool hasLibs = !cont.primaryLib.empty() || !cont.auxLibs.empty();
+        if (hasLibs && allowDiskLibs && !path.empty()) {
+            auto mergedRes = mergePsfWithLibs(cont, path, limits, cancel);
+            if (!mergedRes) return mergedRes.error();
+            dec.bytes = std::move(mergedRes).value();
+        }
+
+        LoadedTrack track;
+        track.formatKind = format::TrackFormat::Psf;
+        track.subtrack = 0;
+        track.subtrackCount = 1;
+        track.header.fileSize = dec.bytes.size();
+        track.gd3 = cont.info.tags;
+        const format::GmeSubtrackInfo& st = cont.info.subtracks[0];
+        const std::uint64_t durMs = st.hasLength ? st.durationMs : format::kDefaultGmeDurationMs;
+        track.stream.totalSamples = msToVgmTicks(durMs);
+        track.stream.hasEndCommand = st.hasLength;
+        track.warnings = cont.info.warnings;
+        track.gme = std::move(cont.info);
+
+        const std::size_t rawSize = dec.bytes.size();
+        dec.bytes.resize(rawSize + format::kParserPadding, 0);
+        track.bytes = std::make_shared<const ByteBuffer>(std::move(dec.bytes));
+        track.path = path;
+        track.wasGzip = dec.wasGzip;
+        return track;
+    }
+
     if (fmt && (format::isGmeFormat(*fmt) || format::isModuleFormat(*fmt) || format::isSidFormat(*fmt))) {
         auto gh = format::isModuleFormat(*fmt) ? format::parseModuleHeader(dec.bytes, limits)
                   : format::isSidFormat(*fmt)  ? format::parseSidHeader(dec.bytes, limits)
@@ -271,11 +539,12 @@ struct Handle {
 }
 
 Result<ByteBuffer> readFile(const std::filesystem::path& path, const format::Limits& limits,
-                            const CancelToken& cancel)
+                            const CancelToken& cancel, bool rejectReparsePoint)
 {
     if (isDeviceNamespacePath(path))
         return makeError(ErrorCode::PathRejected, "device namespace path (pipe, COM, physical drive)");
     constexpr DWORD kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    const DWORD reparseFlag = rejectReparsePoint ? FILE_FLAG_OPEN_REPARSE_POINT : 0u;
     auto openError = [&](DWORD e) -> Error {
         if (e == ERROR_ACCESS_DENIED) {
             const DWORD attr = GetFileAttributesW(path.c_str());
@@ -291,7 +560,8 @@ Result<ByteBuffer> readFile(const std::filesystem::path& path, const format::Lim
     BY_HANDLE_FILE_INFORMATION probeInfo{};
     {
         Handle probe;
-        probe.h = CreateFileW(path.c_str(), 0, kShareAll, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        probe.h = CreateFileW(path.c_str(), 0, kShareAll, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL | reparseFlag, nullptr);
         if (probe.h == INVALID_HANDLE_VALUE) {
             const DWORD e = GetLastError();
             // Urzadzenia konsolowe (CON, CONIN$...) nie daja sie otworzyc bez prawa dostepu: ERROR_INVALID_PARAMETER.
@@ -303,6 +573,8 @@ Result<ByteBuffer> readFile(const std::filesystem::path& path, const format::Lim
             return makeError(ErrorCode::PathRejected, "not a regular file (device or pipe)");
         if (!GetFileInformationByHandle(probe.h, &probeInfo))
             return winError(GetLastError(), "cannot query file information");
+        if (rejectReparsePoint && (probeInfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+            return makeError(ErrorCode::PathRejected, "symlink/reparse point rejected");
         if (probeInfo.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
             return makeError(ErrorCode::InvalidArgument, "path is a directory");
     }
@@ -311,13 +583,15 @@ Result<ByteBuffer> readFile(const std::filesystem::path& path, const format::Lim
     // ponownie na nowym uchwycie i porownujemy tozsamosc pliku (wolumin + indeks) z uchwytem z kroku 1.
     Handle f;
     f.h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+                      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN | reparseFlag, nullptr);
     if (f.h == INVALID_HANDLE_VALUE) return openError(GetLastError());
     // Tylko zwykly plik na dysku: odrzuca urzadzenia znakowe (CON, NUL, COMx) i potoki.
     if (GetFileType(f.h) != FILE_TYPE_DISK)
         return makeError(ErrorCode::PathRejected, "not a regular file (device or pipe)");
     BY_HANDLE_FILE_INFORMATION info;
     if (!GetFileInformationByHandle(f.h, &info)) return winError(GetLastError(), "cannot query file information");
+    if (rejectReparsePoint && (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        return makeError(ErrorCode::PathRejected, "symlink/reparse point rejected");
     if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
         return makeError(ErrorCode::InvalidArgument, "path is a directory");
     if (info.dwVolumeSerialNumber != probeInfo.dwVolumeSerialNumber || info.nFileIndexHigh != probeInfo.nFileIndexHigh ||
@@ -346,9 +620,11 @@ Result<ByteBuffer> readFile(const std::filesystem::path& path, const format::Lim
 #else  // przenosny wariant zapasowy (projekt celuje w Windows)
 
 Result<ByteBuffer> readFile(const std::filesystem::path& path, const format::Limits& limits,
-                            const CancelToken& cancel)
+                            const CancelToken& cancel, bool rejectReparsePoint)
 {
     std::error_code ec;
+    if (rejectReparsePoint && std::filesystem::is_symlink(path, ec))
+        return makeError(ErrorCode::PathRejected, "symlink rejected");
     if (!std::filesystem::is_regular_file(path, ec))
         return makeError(ec ? ErrorCode::NotFound : ErrorCode::PathRejected, "not a regular file");
     std::ifstream in(path, std::ios::binary | std::ios::ate);
@@ -378,7 +654,7 @@ Result<LoadedTrack> loadTrackFromFile(const std::filesystem::path& path, const f
         auto data = readFile(path, limits, cancel);
         if (!data) return data.error();
         ByteBuffer buf = std::move(data).value();
-        return loadImpl(buf, &buf, path, limits, cancel, subtrack);
+        return loadImpl(buf, &buf, path, limits, cancel, subtrack, /*allowDiskLibs=*/true);
     });
 }
 
@@ -386,7 +662,9 @@ Result<LoadedTrack> loadTrackFromMemory(std::span<const std::uint8_t> input, con
                                         const format::Limits& limits, const CancelToken& cancel,
                                         std::uint16_t subtrack)
 {
-    return guarded([&]() -> Result<LoadedTrack> { return loadImpl(input, nullptr, path, limits, cancel, subtrack); });
+    return guarded([&]() -> Result<LoadedTrack> {
+        return loadImpl(input, nullptr, path, limits, cancel, subtrack, /*allowDiskLibs=*/false);
+    });
 }
 
 } // namespace vgmplay::loader

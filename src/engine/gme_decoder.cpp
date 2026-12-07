@@ -432,6 +432,7 @@ std::unique_ptr<IDecoder> makeDecoder(format::TrackFormat fmt)
     if (format::isLibvgmFormat(fmt)) return makeVgmDecoder();
     if (format::isModuleFormat(fmt)) return makeMptDecoder();
     if (format::isSidFormat(fmt)) return makeSidDecoder();
+    if (format::isPsfFormat(fmt)) return makePsfDecoder();
     return makeGmeDecoder();
 }
 

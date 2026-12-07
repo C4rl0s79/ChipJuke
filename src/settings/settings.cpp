@@ -146,6 +146,7 @@ constexpr std::array<const char*, 2> kGd3Langs = {"en", "jp"};
 constexpr std::array<const char*, 2> kNonLoopEnds = {"stop", "fadeOut"};
 constexpr std::array<const char*, 3> kRepeats = {"off", "one", "all"};
 constexpr std::array<const char*, 3> kScopeBars = {"small", "large", "hidden"};
+constexpr std::array<const char*, 2> kUiLayouts = {"classic", "compact"};
 
 // Nazwa enuma do zapisu (wartosc spoza zakresu -> pierwsza, czyli domyslna).
 template <class E, std::size_t N>
@@ -301,6 +302,7 @@ Result<Settings> fromJson(std::string_view text, std::vector<Warning>* warnings,
             getEnumByName(c, *ui, "scopeMode", kScopeModes, s.ui.scopeMode);
             getEnumByName(c, *ui, "trackerView", kTrackerViews, s.ui.trackerView);
             getEnumByName(c, *ui, "scopeBar", kScopeBars, s.ui.scopeBar);
+            getEnumByName(c, *ui, "layout", kUiLayouts, s.ui.layout);
             (void)getBool(c, *ui, "showButtonHints", s.ui.showButtonHints);
             if (getUint(c, *ui, "rowTicks", u)) s.ui.rowTicks = static_cast<std::uint32_t>((std::min<std::uint64_t>)(u, 1u << 24));
         }
@@ -381,6 +383,7 @@ std::string toJson(const Settings& s)
                   {"scopeMode", kScopeModes[static_cast<std::size_t>(s.ui.scopeMode) < 3 ? static_cast<std::size_t>(s.ui.scopeMode) : 0]},
                   {"trackerView", kTrackerViews[static_cast<std::size_t>(s.ui.trackerView) < 2 ? static_cast<std::size_t>(s.ui.trackerView) : 0]},
                   {"scopeBar", enumName(kScopeBars, s.ui.scopeBar)},
+                  {"layout", enumName(kUiLayouts, s.ui.layout)},
                   {"showButtonHints", s.ui.showButtonHints},
                   {"rowTicks", s.ui.rowTicks}};
 

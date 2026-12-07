@@ -37,6 +37,10 @@ enum class ScopeBar : std::uint8_t { Small = 0, Large = 1, Hidden = 2 };
 // [dodatek E3] Tryb powtarzania playlisty; wartosci jak playlist::RepeatMode (Off=0, One=1, All=2).
 // JSON: "off"|"one"|"all".
 enum class Repeat : std::uint8_t { Off = 0, One = 1, All = 2 };
+// Uklad glownego okna: Classic (domyslny: Playlista+Info po lewej) lub Compact (Playlista w gornej belce,
+// wzorzec na cala szerokosc z 2-rzedowymi oscyloskopami par kanalow, Info obok dolnego oscyloskopu).
+// JSON: "classic"|"compact".
+enum class UiLayout : std::uint8_t { Classic = 0, Compact = 1 };
 
 struct AudioSettings {
     // Identyfikator urzadzenia (audio_out::DeviceEntry::id, UTF-8); pusty = domyslne systemowe.
@@ -70,6 +74,7 @@ struct UiSettings {
     // [dodatek E3] pasek podpowiedzi przyciskow pada. [E4] Domyslnie WYLACZONY (decyzja uzytkownika po tescie E3):
     // pasek jest widoczny wylacznie przy wlaczonym ustawieniu (takze przy uzyciu pada).
     bool showButtonHints = false;
+    UiLayout layout = UiLayout::Classic;
 };
 
 // [dodatek E3] Biblioteka / dostep do plikow.

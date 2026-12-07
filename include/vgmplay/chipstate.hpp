@@ -94,4 +94,12 @@ struct PatternOptions {
                                               std::uint16_t subtrack,
                                               const PatternOptions& options = {});
 
+// Buduje wzorzec dla utworu PlayStation 1 PSF przez przebieg offline libupse
+// i probkowanie 24 glosow Sony SPU (s_chan[0..23]).
+// Kolejnosc i identyfikatory kanalow sa zgodne z ChannelLayout zwracanym przez PsfDecoder::open().
+[[nodiscard]] Result<Pattern> buildPsfPattern(std::span<const std::uint8_t> raw,
+                                              const format::GmeHeaderInfo& psfInfo,
+                                              std::uint16_t subtrack,
+                                              const PatternOptions& options = {});
+
 } // namespace vgmplay::chipstate
