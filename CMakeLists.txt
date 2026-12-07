@@ -303,6 +303,12 @@ endif()
 include(cmake/libsidplayfp.cmake)
 
 # ---------------------------------------------------------------------------
+# libupse @ 0cc4884 (external/libupse, GPL-2.0, pre-Neill P.E.Op.S. SPU).
+# Obsluguje muzyke PlayStation 1 PSF / MINIPSF (+ PSFLIB) przez nasz parser xSF.
+# ---------------------------------------------------------------------------
+include(cmake/libupse.cmake)
+
+# ---------------------------------------------------------------------------
 # Moduly vgmplay. Kazdy ma wlasny CMakeLists.txt i cel vgmplay_<modul>
 # (alias vgmplay::<modul>). Zaleznosci miedzy modulami deklaruje sam modul.
 # ---------------------------------------------------------------------------

@@ -36,8 +36,8 @@ constexpr Entry kTexts[] = {
     /*LoopNone*/ {"none", "brak"},
     /*LoopDisabled*/ {"loop disabled", "pętla wyłączona"},
     /*PatternBuilding*/ {"building pattern...", "budowanie wzorca..."},
-    /*NoFileHint*/ {"Drop a chiptune file (.vgm, .vgz, .nsf, .spc, .gbs...) here or press Ctrl+O",
-                    "Upuść plik chiptune (.vgm, .vgz, .nsf, .spc, .gbs...) tutaj lub naciśnij Ctrl+O"},
+    /*NoFileHint*/ {"Drop a chiptune/tracker file (.vgm, .sid, .psf, .nsf, .spc, .mod, .xm...) here or press Ctrl+O",
+                    "Upuść plik chiptune/tracker (.vgm, .sid, .psf, .nsf, .spc, .mod, .xm...) tutaj lub naciśnij Ctrl+O"},
     /*NoFileTitle*/ {"(no file)", "(brak pliku)"},
     /*Loading*/ {"Loading", "Wczytywanie"},
     /*ErrorPrefix*/ {"Error", "Błąd"},
@@ -233,6 +233,9 @@ constexpr Entry kTexts[] = {
     /*HkSaveHere*/ {"Save here", "Zapisz tutaj"},
     /*HkClose*/ {"Close", "Zamknij"},
     /*HkOpenDir*/ {"Open", "Otwórz"},
+    /*SetLayout*/ {"Layout", "Układ okna"},
+    /*SetLayoutClassic*/ {"Classic", "Klasyczny"},
+    /*SetLayoutCompact*/ {"Compact (2-row scopes)", "Kompaktowy (2 rzędy oscyl.)"},
 };
 static_assert(sizeof(kTexts) / sizeof(kTexts[0]) == static_cast<std::size_t>(Str::Count),
               "tablica tekstow musi pokrywac cale enum Str");

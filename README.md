@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <b>ChipJuke</b> plays VGM / VGZ, S98, DRO, GYM, Commodore 64 SID, tracker modules (MOD, XM, S3M, IT, ...) and console / computer chiptune formats (NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) on Windows and shows what every channel is doing —<br>
+  <b>ChipJuke</b> plays VGM / VGZ, S98, DRO, GYM, Commodore 64 SID, PlayStation 1 PSF / MINIPSF, tracker modules (MOD, XM, S3M, IT, ...) and console / computer chiptune formats (NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) on Windows and shows what every channel is doing —<br>
   real notes read from the chip registers, an oscilloscope per channel, mute / solo — fully playable with a gamepad.
 </p>
 
@@ -52,7 +52,7 @@ Get **`ChipJuke-<version>-win64.zip`** from the [Releases](https://github.com/C4
 
 1. *(optional)* Verify it in PowerShell: `Get-FileHash ChipJuke-<version>-win64.zip -Algorithm SHA256` must match `SHA256SUMS.txt`.
 2. Extract the ZIP anywhere (for example `D:\Tools\ChipJuke`).
-3. Run `ChipJuke.exe` and drop a `.vgm` / `.vgz` / `.s98` / `.dro` / `.gym` / `.sid` / `.mod` / `.xm` / `.s3m` / `.it` / `.nsf` / `.nsfe` / `.spc` / `.gbs` / `.hes` / `.ay` / `.kss` / `.sap` file or a whole folder onto the window.
+3. Run `ChipJuke.exe` and drop a `.vgm` / `.vgz` / `.s98` / `.dro` / `.gym` / `.sid` / `.psf` / `.minipsf` / `.mod` / `.xm` / `.s3m` / `.it` / `.nsf` / `.nsfe` / `.spc` / `.gbs` / `.hes` / `.ay` / `.kss` / `.sap` file or a whole folder onto the window.
 
 **Requirements:** Windows 10 22H2 or newer (x64), a Direct3D 11 GPU driver and an audio output. Nothing to install —
 no DLLs, no Visual C++ redistributable. To uninstall, delete the folder (and `%APPDATA%\ChipJuke`, if it was created).

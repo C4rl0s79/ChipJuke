@@ -3,6 +3,7 @@
 #include "vgmplay_ui/channel_mix.h"
 #include "vgmplay_ui/channel_widgets.h"
 #include "vgmplay_ui/format.h"
+#include "vgmplay_ui/layout_config.h"
 #include "vgmplay_ui/scroll_layout.h"
 #include "vgmplay_ui/scope_buffer.h"
 #include "screen_util.h"
@@ -148,6 +149,26 @@ struct ButtonState {
     bool enabled = false;
     bool active = false;
 };
+
+struct ScopedFontScale {
+    bool pushed = false;
+    explicit ScopedFontScale(bool active, float scale = CompactLayoutConfig::FONT_SCALE)
+    {
+        if (active) {
+            ImGui::PushFont(nullptr, ImGui::GetFontSize() * scale);
+            pushed = true;
+        }
+    }
+    ~ScopedFontScale()
+    {
+        if (pushed) ImGui::PopFont();
+    }
+};
+
+bool isCompactLayout(const PlayerView& view) noexcept
+{
+    return view.settings && view.settings->ui.layout == settings::UiLayout::Compact;
+}
 
 } // namespace
 
@@ -337,6 +358,7 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
     const float lh = ImGui::GetTextLineHeight();
     const float gap = std::max(2.0f, lh * 0.3f);
 
+    const bool compact = isCompactLayout(view);
     const float transportH = lh * 3.4f;
     const float statusH = lh * 1.5f;
     const float bodyY = transportH + 2 * gap;
@@ -347,7 +369,9 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
     const float bodyH = H - bodyY - statusH - 2 * gap - hintSpace;
     // [E4] panele Playlista i Info ~70% dawnej szerokosci (wiecej miejsca dla wzorca), z rozsadnym minimum.
     const float leftW = std::clamp(W * 0.32f * kSidePanelScale, lh * 11.0f, lh * 21.0f);
-    sideW_ = leftW;
+    const CompactWindowGeometry cg = compact ? computeCompactGeometry(W, H, lh, gap, statusH, hintSpace)
+                                             : CompactWindowGeometry{};
+    sideW_ = compact ? cg.info.w : leftW;
     const float rightX = leftW + 2 * gap;
     const float rightW = W - rightX - gap;
     const float playlistH = std::clamp(bodyH * 0.5f, lh * 9.0f, bodyH * 0.65f);
@@ -374,14 +398,25 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
         mio.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
         mio.MouseWheel = 0.0f;
     }
-    drawTransport(nav, view, actions, gap, gap, W - 2 * gap, transportH);
-    drawPlaylist(nav, view, actions, gap, bodyY, leftW, playlistH);
-    drawInfo(nav, view, actions, gap, bodyY + playlistH + gap, leftW, infoH);
-    drawTracker(nav, view, actions, rightX, bodyY, rightW, trackerH);
-    drawScope(view, rightX, bodyY + trackerH + gap, rightW, scopeH);
-    drawStatus(view, actions, gap, H - statusH - gap - hintSpace, W - 2 * gap, statusH);
-    if (diag_) drawDiagnostics(view, info, rightX + rightW - std::min(rightW, lh * 30.0f), bodyY,
-                               std::min(rightW, lh * 30.0f));
+    if (compact) {
+        drawTransport(nav, view, actions, cg.transport.x, cg.transport.y, cg.transport.w, cg.transport.h);
+        drawPlaylist(nav, view, actions, cg.playlist.x, cg.playlist.y, cg.playlist.w, cg.playlist.h);
+        drawTracker(nav, view, actions, cg.tracker.x, cg.tracker.y, cg.tracker.w, cg.tracker.h);
+        drawInfo(nav, view, actions, cg.info.x, cg.info.y, cg.info.w, cg.info.h);
+        drawScope(view, cg.scope.x, cg.scope.y, cg.scope.w, cg.scope.h);
+        drawStatus(view, actions, cg.status.x, cg.status.y, cg.status.w, cg.status.h);
+        if (diag_) drawDiagnostics(view, info, cg.tracker.x + cg.tracker.w - std::min(cg.tracker.w, lh * 30.0f),
+                                   cg.tracker.y, std::min(cg.tracker.w, lh * 30.0f));
+    } else {
+        drawTransport(nav, view, actions, gap, gap, W - 2 * gap, transportH);
+        drawPlaylist(nav, view, actions, gap, bodyY, leftW, playlistH);
+        drawInfo(nav, view, actions, gap, bodyY + playlistH + gap, leftW, infoH);
+        drawTracker(nav, view, actions, rightX, bodyY, rightW, trackerH);
+        drawScope(view, rightX, bodyY + trackerH + gap, rightW, scopeH);
+        drawStatus(view, actions, gap, H - statusH - gap - hintSpace, W - 2 * gap, statusH);
+        if (diag_) drawDiagnostics(view, info, rightX + rightW - std::min(rightW, lh * 30.0f), bodyY,
+                                   std::min(rightW, lh * 30.0f));
+    }
     if (modal) {
         for (int i = 0; i < 3; ++i) {
             mio.MouseClicked[i] = savedClicked[i]; mio.MouseDown[i] = savedDown[i];
@@ -613,6 +648,7 @@ void PlayerScreen::drawInfo(NavInput& nav, const PlayerView& view, PlayerActions
 {
     const Palette& p = palette();
     if (!beginPanel("##info", x, y, w, h)) { ImGui::End(); return; }
+    ScopedFontScale fontGuard(isCompactLayout(view));
     if (clickedInside()) nav.setFocus(Panel::Info);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const bool focused = nav.focus() == Panel::Info;
@@ -652,8 +688,8 @@ void PlayerScreen::drawInfo(NavInput& nav, const PlayerView& view, PlayerActions
             add(Str::GdDate, t.gd3.releaseDate);
         }
         char vb[64];
-        if (t.isGme() || t.isModule() || t.isSid()) {
-            const std::string fmtName = ((t.isModule() || t.isSid()) && t.gme && !t.gme->formatLabel.empty())
+        if (t.isGme() || t.isModule() || t.isSid() || t.isPsf()) {
+            const std::string fmtName = ((t.isModule() || t.isSid() || t.isPsf()) && t.gme && !t.gme->formatLabel.empty())
                                             ? t.gme->formatLabel
                                             : std::string(format::trackFormatName(t.formatKind));
             if (t.subtrackCount > 1) {
@@ -693,7 +729,7 @@ void PlayerScreen::drawInfo(NavInput& nav, const PlayerView& view, PlayerActions
             add(Str::InfoLoop, tr(Str::LoopNone));
         }
         bool firstChip = true;
-        if (t.isGme() || t.isModule() || t.isSid()) {
+        if (t.isGme() || t.isModule() || t.isSid() || t.isPsf()) {
             for (const DeviceDesc& d : view.info->layout.devices) {
                 rows.push_back({firstChip ? tr(Str::InfoChips) : "",
                                 d.name + " (" + std::to_string(d.channelCount) + " ch)", false});
@@ -771,6 +807,8 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
 {
     const Palette& p = palette();
     if (!beginPanel("##tracker", x, y, w, h)) { ImGui::End(); return; }
+    const bool compact = isCompactLayout(view);
+    ScopedFontScale fontGuard(compact);
     if (clickedInside()) nav.setFocus(Panel::Tracker);
     kGrid_.begin();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -838,7 +876,7 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
     const float headH = lh + 4.0f * dpi;
     const float devH = lh + 2.0f * dpi;
     const int cellChars = showFx ? kCellCharsFx : kCellCharsNoFx;
-    const float colW = channelColumnWidth(cw, cellChars);
+    const float colW = compact ? compactChannelColumnWidth(cw, cellChars) : channelColumnWidth(cw, cellChars);
     colWidthPx_ = colW;
     int digits = 2;
     if (pat && pat->rowCount > 1)
@@ -854,8 +892,11 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
     const float sbH = scrollable ? 9.0f * dpi : 0.0f;
     const float gap = std::max(2.0f, 2.0f * dpi);
 
-    const float stripWanted = strip_ == ScopeStrip::Hidden ? 0.0f : lh * (strip_ == ScopeStrip::Large ? 8.4f : 4.2f);
-    const float stripH = std::min(stripWanted, (h - bar) * 0.4f);
+    const float stripWanted = strip_ == ScopeStrip::Hidden
+                                  ? 0.0f
+                                  : (compact ? lh * (strip_ == ScopeStrip::Large ? 11.0f : 6.4f)
+                                             : lh * (strip_ == ScopeStrip::Large ? 8.4f : 4.2f));
+    const float stripH = std::min(stripWanted, (h - bar) * (compact ? 0.42f : 0.4f));
     float yy = wp.y + bar + 2.0f * dpi;
     const float devTop = yy;
     yy += devH;
@@ -928,6 +969,75 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
 
     // ---- kolumny: urzadzenie, oscyloskop + VU, naglowek z nazwa i M/S ----
     dl->PushClipRect(ImVec2(viewL, devTop), ImVec2(rightEdge + dpi, gridBottom + dpi), true);
+    auto drawSingleChannelScope = [&](int ch, float sx0, float sy0, float sx1, float sy1, bool showBadge) {
+        const ChannelRef& ref = ti.layout.channels[static_cast<std::size_t>(ch)];
+        const bool selected = ch == chan_;
+        const bool audible = !view.mix || view.mix->audible(ch);
+        const ImVec4 chVec = p.channel[ch % kChannelCount];
+        dl->AddRectFilled(ImVec2(sx0, sy0), ImVec2(sx1, sy1), col32(p.scopeCell));
+        dl->AddRect(ImVec2(sx0, sy0), ImVec2(sx1, sy1),
+                    col32(selected ? (focused && kGrid_.row == 1 ? p.focusBorder : p.textDim) : p.border), 0.0f, 0,
+                    selected ? 2.0f * dpi : 1.0f);
+        const float boxW = sx1 - sx0;
+        const float vuW = std::clamp(boxW * 0.05f, 4.0f * dpi, 8.0f * dpi);
+        const ImVec2 wa(sx0 + 2.0f * dpi, sy0 + 2.0f * dpi), wb(sx1 - vuW - 4.0f * dpi, sy1 - 2.0f * dpi);
+        const ImVec2 va(sx1 - vuW - 2.0f * dpi, sy0 + 2.0f * dpi), vb(sx1 - 2.0f * dpi, sy1 - 2.0f * dpi);
+        const bool live = epochOk && cs->live(ref.deviceIdx, ref.channelIdx);
+        const bool have = live && cs->extract(ref.deviceIdx, ref.channelIdx, view.transport.audibleFrame,
+                                              kChannelScopeFrames, wave_);
+        if (have) {
+            float winPeak = 0.0f;
+            for (const float v : wave_) winPeak = std::max(winPeak, std::fabs(v));
+            const float gain = autoGain_[static_cast<std::size_t>(ch)].update(winPeak, dt);
+            drawWave(dl, wa, wb, wave_, gain, audible ? chVec : withAlpha(chVec, 0.30f), wavePts_);
+        } else {
+            drawWave(dl, wa, wb, {}, 1.0f, chVec, wavePts_);
+            if (!live) drawCenteredTag(dl, wa, wb, tr(Str::ScopeNa), withAlpha(p.textDim, 0.8f), false);
+        }
+        if (showBadge) {
+            char badge[16];
+            std::snprintf(badge, sizeof badge, "%d", ch + 1);
+            clippedText(dl, wa.x + 2.0f * dpi, wb.x, sy0 + dpi,
+                        col32(audible ? withAlpha(chVec, 0.85f) : withAlpha(p.textDim, 0.6f)), badge);
+        }
+        if (!audible) drawCenteredTag(dl, wa, wb, tr(Str::MuteTag), p.muteOn, true);
+        if (vb.y - va.y > 6.0f && static_cast<std::size_t>(ch) < vu_.size())
+            drawVuBar(dl, va, vb, vu_.channel(static_cast<std::size_t>(ch)), !audible);
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+            ImGui::IsMouseHoveringRect(ImVec2(std::max(sx0, viewL), sy0), ImVec2(std::min(sx1, rightEdge), sy1))) {
+            chan_ = ch;
+            nav.setFocus(Panel::Tracker);
+        }
+    };
+
+    // W ukladzie Compact: 2 rzedy oscyloskopow (rzad 1: kanaly nieparzyste 1,3,5..., rzad 2: parzyste 2,4,6...),
+    // kazdy o szerokosci pary kolumn (2 * colW) dokladnie w osi nad swoimi dwiema kolumnami nut.
+    if (compact && stripH > 0.0f) {
+        const float rowGap = std::max(2.0f, 2.0f * dpi);
+        const float eachH = std::max(4.0f, (stripH - rowGap) * 0.5f);
+        const float row1Y0 = stripTop;
+        const float row1Y1 = stripTop + eachH;
+        const float row2Y0 = row1Y1 + rowGap;
+        const float row2Y1 = stripTop + stripH;
+        const int firstPair = vis.first / CompactLayoutConfig::CHANNELS_PER_SCOPE;
+        const int lastPair = vis.last / CompactLayoutConfig::CHANNELS_PER_SCOPE;
+        for (int pair = firstPair; pair <= lastPair; ++pair) {
+            const int chOdd = pair * 2;      // 1, 3, 5... (0-based: 0, 2, 4...)
+            const int chEven = pair * 2 + 1; // 2, 4, 6... (0-based: 1, 3, 5...)
+            const float px0 = colX(chOdd);
+            const bool hasSecond = chEven < nch;
+            const float px1 = px0 + (hasSecond ? 2.0f * colW : colW) - gap;
+            drawSingleChannelScope(chOdd, px0, row1Y0, px1, row1Y1, true);
+            if (hasSecond) {
+                drawSingleChannelScope(chEven, px0, row2Y0, px1, row2Y1, true);
+            } else {
+                // Nieparzysta liczba kanalow: puste przyciemnione miejsce w rzedzie 2 pod ostatnim kanalem.
+                dl->AddRectFilled(ImVec2(px0, row2Y0), ImVec2(px1, row2Y1), col32(withAlpha(p.scopeCell, 0.5f)));
+                dl->AddRect(ImVec2(px0, row2Y0), ImVec2(px1, row2Y1), col32(withAlpha(p.border, 0.5f)));
+            }
+        }
+    }
+
     for (int ch = vis.first; ch <= vis.last; ++ch) {
         const ChannelRef& ref = ti.layout.channels[static_cast<std::size_t>(ch)];
         const DeviceDesc* dev = ref.deviceIdx < ti.layout.devices.size() ? &ti.layout.devices[ref.deviceIdx] : nullptr;
@@ -949,31 +1059,9 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
                         devTop + dpi, col32(p.textDim), dn.c_str());
         }
 
-        // Oscyloskop kanalu (rzad na gorze) z VU przy prawej krawedzi ramki.
-        if (stripH > 0.0f) {
-            const float y0 = stripTop, y1 = stripTop + stripH;
-            dl->AddRectFilled(ImVec2(cx, y0), ImVec2(x1, y1), col32(p.scopeCell));
-            dl->AddRect(ImVec2(cx, y0), ImVec2(x1, y1),
-                        col32(selected ? (focused && kGrid_.row == 1 ? p.focusBorder : p.textDim) : p.border), 0.0f, 0,
-                        selected ? 2.0f * dpi : 1.0f);
-            const float vuW = std::clamp(colW * 0.07f, 5.0f * dpi, 9.0f * dpi);
-            const ImVec2 wa(cx + 2.0f * dpi, y0 + 2.0f * dpi), wb(x1 - vuW - 4.0f * dpi, y1 - 2.0f * dpi);
-            const ImVec2 va(x1 - vuW - 2.0f * dpi, y0 + 2.0f * dpi), vb(x1 - 2.0f * dpi, y1 - 2.0f * dpi);
-            const bool live = epochOk && cs->live(ref.deviceIdx, ref.channelIdx);
-            const bool have = live && cs->extract(ref.deviceIdx, ref.channelIdx, view.transport.audibleFrame,
-                                                  kChannelScopeFrames, wave_);
-            if (have) {
-                float winPeak = 0.0f;
-                for (const float v : wave_) winPeak = std::max(winPeak, std::fabs(v));
-                const float gain = autoGain_[static_cast<std::size_t>(ch)].update(winPeak, dt);
-                drawWave(dl, wa, wb, wave_, gain, audible ? chVec : withAlpha(chVec, 0.30f), wavePts_);
-            } else {
-                drawWave(dl, wa, wb, {}, 1.0f, chVec, wavePts_); // sama linia srodkowa
-                if (!live) drawCenteredTag(dl, wa, wb, tr(Str::ScopeNa), withAlpha(p.textDim, 0.8f), false);
-            }
-            if (!audible) drawCenteredTag(dl, wa, wb, tr(Str::MuteTag), p.muteOn, true);
-            if (vb.y - va.y > 6.0f && static_cast<std::size_t>(ch) < vu_.size())
-                drawVuBar(dl, va, vb, vu_.channel(static_cast<std::size_t>(ch)), !audible);
+        // Oscyloskop kanalu (rzad na gorze) z VU przy prawej krawedzi ramki - tylko w ukladzie Classic.
+        if (!compact && stripH > 0.0f) {
+            drawSingleChannelScope(ch, cx, stripTop, x1, stripTop + stripH, false);
         }
 
         // Naglowek kolumny wzorca: nazwa kanalu (kolor kanalu) + M / S (przewijaja sie razem z kolumna).
@@ -996,9 +1084,10 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
         clippedText(dl, std::max(cx, viewL) + cw * 0.5f, std::min(mPos.x - 2.0f * dpi, rightEdge), headTop + dpi * 2.0f,
                     col32(audible ? chVec : withAlpha(chVec, 0.45f)), hd);
 
-        // Klik w kolumne (poza M/S): wybor kanalu.
+        // Klik w kolumne (poza M/S i poza obszarem 2-rzedowych oscyloskopow w Compact): wybor kanalu.
+        const float hitTop = (!compact && stripH > 0.0f) ? stripTop : headTop;
         if (!boxClick && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-            ImGui::IsMouseHoveringRect(ImVec2(std::max(cx, viewL), stripH > 0.0f ? stripTop : headTop),
+            ImGui::IsMouseHoveringRect(ImVec2(std::max(cx, viewL), hitTop),
                                        ImVec2(std::min(x1, rightEdge), gridBottom))) {
             chan_ = ch;
             nav.setFocus(Panel::Tracker);

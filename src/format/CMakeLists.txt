@@ -7,6 +7,7 @@ add_library(vgmplay_format STATIC
     header.cpp
     libvgm_extra.cpp
     mpt.cpp
+    psf.cpp
     sid.cpp
     stream.cpp
 )

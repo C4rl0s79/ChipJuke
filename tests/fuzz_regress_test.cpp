@@ -67,6 +67,7 @@ TEST_CASE("fuzz regress: korpusy odtwarzaja sie bez naruszenia niezmiennikow")
         {"m3u", runM3u},                    {"library_cache", runLibraryCache},
         {"gme", runGme},                    {"mpt", runModule},
         {"libvgm_extra", runLibvgmExtra},   {"sid", runSid},
+        {"psf", runPsf},
     };
     for (const Case& c : cases) {
         SUBCASE(c.dir)
@@ -99,5 +100,6 @@ TEST_CASE("fuzz regress: puste i skrajne wejscia nie przewracaja celow")
         CHECK(runModule(b));
         CHECK(runLibvgmExtra(b));
         CHECK(runSid(b));
+        CHECK(runPsf(b));
     }
 }

@@ -798,6 +798,7 @@ std::string_view trackFormatName(TrackFormat fmt) noexcept
     case TrackFormat::Dro:    return "DRO";
     case TrackFormat::Gym:    return "GYM";
     case TrackFormat::Sid:    return "SID";
+    case TrackFormat::Psf:    return "PSF";
     }
     return "Unknown";
 }
@@ -808,6 +809,7 @@ const std::vector<std::string>& supportedExtensions()
         ".vgm", ".vgz", ".vgm.gz",
         ".s98", ".s98.gz", ".dro", ".dro.gz", ".gym", ".gym.gz",
         ".sid", ".psid", ".rsid", ".sid.gz", ".psid.gz", ".rsid.gz",
+        ".psf", ".minipsf", ".psf.gz", ".minipsf.gz",
         ".nsf", ".nsfe", ".spc", ".gbs", ".hes", ".ay", ".kss", ".sap",
         ".nsf.gz", ".nsfe.gz", ".spc.gz", ".gbs.gz", ".hes.gz", ".ay.gz", ".kss.gz", ".sap.gz",
         ".mod", ".xm", ".s3m", ".it", ".mptm", ".stm", ".stx", ".mtm", ".med", ".okt",
@@ -827,6 +829,7 @@ bool isSupportedExtension(const std::filesystem::path& path) noexcept
             L".vgm", L".vgz", L".vgm.gz",
             L".s98", L".s98.gz", L".dro", L".dro.gz", L".gym", L".gym.gz",
             L".sid", L".psid", L".rsid", L".sid.gz", L".psid.gz", L".rsid.gz",
+            L".psf", L".minipsf", L".psf.gz", L".minipsf.gz",
             L".nsf", L".nsfe", L".spc", L".gbs", L".hes", L".ay", L".kss", L".sap",
             L".nsf.gz", L".nsfe.gz", L".spc.gz", L".gbs.gz", L".hes.gz", L".ay.gz", L".kss.gz", L".sap.gz",
             L".mod", L".xm", L".s3m", L".it", L".mptm", L".stm", L".stx", L".mtm", L".med", L".okt",
@@ -861,6 +864,7 @@ std::optional<TrackFormat> identifyTrackFormat(std::span<const std::uint8_t> raw
     if (std::memcmp(raw.data(), "KSCC", 4) == 0 || std::memcmp(raw.data(), "KSSX", 4) == 0) return TrackFormat::Kss;
     if (raw.size() >= 5 && std::memcmp(raw.data(), "SAP\x0D\x0A", 5) == 0) return TrackFormat::Sap;
     if (std::memcmp(raw.data(), "PSID", 4) == 0 || std::memcmp(raw.data(), "RSID", 4) == 0) return TrackFormat::Sid;
+    if (std::memcmp(raw.data(), "PSF\x01", 4) == 0) return TrackFormat::Psf;
     if (detail::probeRawGymFormat(raw)) return TrackFormat::Gym;
     if (detail::probeModuleFormat(raw)) return TrackFormat::Module;
     return std::nullopt;
@@ -891,7 +895,8 @@ Result<GmeHeaderInfo> parseGmeHeader(std::span<const std::uint8_t> file, const L
         case TrackFormat::S98:
         case TrackFormat::Dro:
         case TrackFormat::Gym:
-        case TrackFormat::Sid: break;
+        case TrackFormat::Sid:
+        case TrackFormat::Psf: break;
         }
         if (!res.ok()) return res;
         GmeHeaderInfo& info = res.value();

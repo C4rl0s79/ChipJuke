@@ -10,3 +10,6 @@
 [submodule "external/libresidfp"]
 	path = external/libresidfp
 	url = https://github.com/libsidplayfp/libresidfp.git
+[submodule "external/libupse"]
+	path = external/libupse
+	url = https://github.com/kode54/libupse.git

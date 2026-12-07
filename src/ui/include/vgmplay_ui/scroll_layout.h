@@ -18,6 +18,13 @@ inline constexpr float kChannelColumnScale = 2.0f;
     return std::floor(charWidth * (static_cast<float>(cellChars) + 1.5f)) * kChannelColumnScale;
 }
 
+// Szerokosc kolumny kanalu w ukladzie Compact: 1 kolumna = 1 komorka nuty z marginesem,
+// dzieki czemu 2 kolumny nut mieszcza sie dokladnie pod 1 oscyloskopem (szerokosc oscyloskopu = 2 * colW).
+[[nodiscard]] inline float compactChannelColumnWidth(float charWidth, int cellChars)
+{
+    return std::floor(charWidth * (static_cast<float>(cellChars) + 1.5f));
+}
+
 [[nodiscard]] inline float contentWidth(int columns, float colWidth) { return static_cast<float>(std::max(0, columns)) * colWidth; }
 
 // Przesuniecie w [0, max(0, content - view)].
