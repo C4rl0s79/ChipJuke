@@ -76,11 +76,11 @@ void IoWorker::queueMetaDownload(fs::path path)
     cv_.notify_one();
 }
 
-void IoWorker::importM3u(fs::path file)
+void IoWorker::importM3u(fs::path file, bool separatePlaylist)
 {
     {
         std::lock_guard lock(mutex_);
-        importQueue_.push_back(std::move(file));
+        importQueue_.push_back(ImportJob{std::move(file), separatePlaylist});
     }
     cv_.notify_one();
 }
@@ -161,7 +161,7 @@ void IoWorker::loop()
         std::optional<settings::Settings> st;
         std::optional<playlist::PlaylistModel> pl;
         bool doLoad = false;
-        std::optional<fs::path> imp;
+        std::optional<ImportJob> imp;
         std::optional<ExportJob> exp;
         std::optional<std::pair<std::vector<fs::path>, std::string>> cls;
         std::optional<fs::path> meta;
@@ -224,14 +224,15 @@ void IoWorker::loop()
         // 3) M3U
         if (imp) {
             ImportDone d;
-            d.file = *imp;
+            d.file = imp->file;
+            d.separatePlaylist = imp->separatePlaylist;
             std::string text;
             Error err;
-            if (!readLimited(*imp, kMaxM3uBytes, text, d.tooBig, err)) {
+            if (!readLimited(imp->file, kMaxM3uBytes, text, d.tooBig, err)) {
                 if (!d.tooBig) d.result.emplace(err);
             } else {
                 playlist::M3uImportOptions o;
-                o.baseDir = imp->parent_path();
+                o.baseDir = imp->file.parent_path();
                 o.allowedRoot = o.baseDir;
                 d.result.emplace(playlist::importM3u(text, o));
             }

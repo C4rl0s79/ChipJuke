@@ -75,7 +75,15 @@ struct UiSettings {
     // pasek jest widoczny wylacznie przy wlaczonym ustawieniu (takze przy uzyciu pada).
     bool showButtonHints = false;
     UiLayout layout = UiLayout::Classic;
+    // Osobna skala czcionki dla kazdego panelu: 0.0 = Auto (1.0 w Classic, 0.67 w Compact), lub 0.50 .. 2.00.
+    float fontScaleTransport = 0.0f;
+    float fontScalePlaylist = 0.0f;
+    float fontScaleTracker = 0.0f;
+    float fontScaleInfo = 0.0f;
 };
+
+// Zachowanie przy kliknieciu folderu / grupy utworow (.m3u/.m3u8/.mo3) w panelu folderow.
+enum class FolderClickMode : std::uint8_t { ReplaceActive = 0, SeparatePlaylists = 1 };
 
 // [dodatek E3] Biblioteka / dostep do plikow.
 struct LibrarySettings {
@@ -92,6 +100,9 @@ struct LibrarySettings {
     // fromJson odrzuca wpisy niebezpieczne (URL, przestrzen urzadzen, UNC bez zgody - jak session.trackPath).
     static constexpr std::size_t kMaxRecentFolders = 8;
     std::vector<std::string> recentFolders;
+    // Zapamietany katalog bazowy panelu folderow w panelu Playlisty (UTF-8; pusty = dyski / ostatnie).
+    std::string quickFoldersRoot;
+    FolderClickMode folderClickMode = FolderClickMode::ReplaceActive;
 };
 
 struct InputSettings {

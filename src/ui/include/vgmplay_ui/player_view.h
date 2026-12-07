@@ -156,7 +156,10 @@ public:
     // [E4] Wybory z wbudowanej przegladarki plikow (pad). Sciezki sa dopiero WYBRANE przez uzytkownika; kontroler
     // sam waliduje je jak te z okna systemowego (rozszerzenia, UNC, skan folderu w tle).
     virtual void addPaths(std::vector<std::filesystem::path>) {}     // pliki i foldery -> aktywna playlista
-    virtual void importM3uFile(const std::filesystem::path&) {}      // import M3U do nowej playlisty
+    virtual void loadFolderToActivePlaylist(const std::filesystem::path&) {}   // laduje folder wg ustawienia (zastap aktywna / osobne playlisty)
+    virtual void loadM3uToPlaylist(const std::filesystem::path&) {}            // .m3u/.m3u8 -> osobna playlista o nazwie pliku
+    virtual void loadFileToPlaylist(const std::filesystem::path&) {}           // .mo3 -> osobna playlista o nazwie pliku
+    virtual void importM3uFile(const std::filesystem::path&) {}      // import M3U do aktywnej playlisty
     virtual void exportM3uFile(const std::filesystem::path&) {}      // zapis aktywnej playlisty (plik nie istnieje)
 };
 

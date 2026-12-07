@@ -42,7 +42,7 @@ public:
     bool wantsAnimation(const PlayerView& view) const;
 
     // --- Playlista / okna (E2); akcesory glownie dla testow ---
-    enum class DlgKind { None, NewList, RenameList, DeleteList, DeleteEntry, EntryMenu, Report, NetworkConfirm };
+    enum class DlgKind { None, NewList, RenameList, DeleteList, DeleteEntry, EntryMenu, Report, NetworkConfirm, SetFoldersRoot };
     DlgKind dialog() const { return dlg_.kind; }
     bool settingsOpen() const { return settingsOpen_; }
     void openSettings() { settingsOpen_ = true; setSel_ = 0; needDeviceRefresh_ = true; }
@@ -152,6 +152,8 @@ private:
     void toggleLanguage(const PlayerView& view, PlayerActions& actions);
     void toggleGd3(const PlayerView& view, PlayerActions& actions);
     void drawInfo(NavInput& nav, const PlayerView& view, PlayerActions& actions, float x, float y, float w, float h);
+    void drawQuickFolders(NavInput& nav, const PlayerView& view, PlayerActions& actions, float x, float y, float w, float h);
+    void loadQuickFolders(const std::filesystem::path& dir, const PlayerView& view);
     void drawTracker(NavInput& nav, const PlayerView& view, PlayerActions& actions, float x, float y,
                      float w, float h);
     void drawChannelToolbar(NavInput& nav, const PlayerView& view, PlayerActions& actions, float x, float y,
@@ -196,6 +198,8 @@ private:
     long long plLastCursor_ = -2;
     std::size_t plLastList_ = static_cast<std::size_t>(-1);
     int plScroll_ = 0;
+    float plScrollSmooth_ = 0.0f;
+    bool plScrollInit_ = false;
     int plVisible_ = 1;
     int dragFrom_ = -1;
     bool dragging_ = false;
@@ -230,6 +234,21 @@ private:
     const void* gainTrack_ = nullptr;
     std::vector<int> columnMap_;               // kanal globalny -> kolumna wzorca (-1 = n/a)
     std::vector<ImVec2> wavePts_;
+
+    enum class QuickItemKind : std::uint8_t { Drive, Folder, M3u, Mo3 };
+    struct QuickFolderItem {
+        std::string label;
+        std::filesystem::path path;
+        QuickItemKind kind = QuickItemKind::Folder;
+        bool hasSubdirs = false;
+        bool hasMusic = false;
+    };
+    std::filesystem::path quickDir_;
+    std::filesystem::path quickLoadedDir_;
+    bool quickDirInit_ = false;
+    std::vector<QuickFolderItem> quickItems_;
+    int quickScroll_ = 0;
+    float quickScrollSmooth_ = 0.0f;
 };
 
 } // namespace vgmplay::ui

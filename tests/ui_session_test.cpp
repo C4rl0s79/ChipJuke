@@ -237,6 +237,57 @@ TEST_SUITE("app/playlist_transport")
         CHECK(c.view().notice->error);
         CHECK(countOf(c) == 0);
     }
+
+    TEST_CASE("loadFolderToActivePlaylist zastepuje aktywna playliste i pomija duplikaty z M3U")
+    {
+        TempDir td;
+        const fs::path albumA = td.path / L"albumA";
+        const fs::path albumB = td.path / L"albumB";
+        fs::create_directories(albumA);
+        fs::create_directories(albumB);
+        fs::copy_file(kA, albumA / L"a1.vgm");
+        fs::copy_file(kB, albumA / L"a2.vgm");
+        writeAll(albumA / L"album.m3u", "#EXTM3U\na1.vgm\na2.vgm\n");
+        fs::copy_file(kC, albumB / L"b1.vgm");
+
+        AppController c(nullOpts(false));
+        REQUIRE(c.start());
+
+        // Zaladowanie albumA: 2 utwory (bez duplikatow z .m3u).
+        c.loadFolderToActivePlaylist(albumA);
+        REQUIRE(pumpUntil(c, [&] { return countOf(c) == 2; }));
+
+        // Reczny import M3U z tego samego folderu nie dopisuje duplikatow.
+        c.submitImportM3u(albumA / L"album.m3u");
+        REQUIRE(pumpUntil(c, [&] { return c.view().notice.has_value() && c.view().notice->text.find("album") != std::string::npos; }));
+        CHECK(countOf(c) == 2);
+
+        // Klikniecie albumB zastepuje aktywna playliste (zostaje tylko 1 utwor z albumB).
+        c.loadFolderToActivePlaylist(albumB);
+        REQUIRE(pumpUntil(c, [&] { return countOf(c) == 1; }));
+        CHECK(c.playlists().playlist(c.playlists().activeIndex()).entries[0].path.filename() == L"b1.vgm");
+
+        // Tryb osobnych playlist: klikniecie folderu z podfolderami + .m3u tworzy osobne playlisty.
+        settings::Settings s = c.settings();
+        s.library.folderClickMode = settings::FolderClickMode::SeparatePlaylists;
+        c.applySettings(s);
+        c.loadFolderToActivePlaylist(td.path);
+        REQUIRE(pumpUntil(c, [&] { return c.playlists().playlistCount() >= 3; }));
+        bool hasA = false, hasB = false;
+        for (std::size_t i = 0; i < c.playlists().playlistCount(); ++i) {
+            if (c.playlists().playlist(i).name == "albumA") hasA = true;
+            if (c.playlists().playlist(i).name == "albumB") hasB = true;
+        }
+        CHECK(hasA);
+        CHECK(hasB);
+
+        // Klikniecie pliku .m3u w panelu folderow tworzy osobna playliste o nazwie pliku.
+        c.loadM3uToPlaylist(albumA / L"album.m3u");
+        REQUIRE(pumpUntil(c, [&] {
+            return c.playlists().playlist(c.playlists().activeIndex()).name == "album";
+        }));
+        CHECK(countOf(c) == 2);
+    }
 }
 
 TEST_SUITE("app/session")
@@ -372,8 +423,7 @@ TEST_SUITE("app/m3u_and_corruption")
         REQUIRE(c.start());
         c.submitImportM3u(td.path / L"lista.m3u");
         REQUIRE(pumpUntil(c, [&] { return c.view().notice.has_value(); }));
-        REQUIRE(c.playlists().playlistCount() == 2);
-        CHECK(c.playlists().playlist(c.playlists().activeIndex()).name == "lista");
+        REQUIRE(c.playlists().playlistCount() == 1);
         CHECK(countOf(c) == 2);
         REQUIRE(c.view().notice.has_value());
         CHECK(c.view().notice->text.find('3') != std::string::npos);   // odrzucono 3

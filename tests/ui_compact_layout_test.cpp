@@ -44,9 +44,10 @@ TEST_CASE("ui layout: computeCompactGeometry zachowuje proporcje i brak nakladan
         CHECK(g.transport.h == doctest::Approx(g.playlist.h));
         CHECK(g.transport.x + g.transport.w + gap == doctest::Approx(g.playlist.x));
         CHECK(g.playlist.x + g.playlist.w + gap == doctest::Approx(sz.w));
-        // Wysokosc playlisty miesci pasek tytulu + 3 wiersze przyciskow bez obcinania.
+        // Wysokosc playlisty miesci pasek tytulu + co najmniej 8 linii tekstu utworow.
         const float compactLh = lh * CompactLayoutConfig::FONT_SCALE;
-        CHECK(g.playlist.h >= (compactLh + 4.0f) + 3.0f * (compactLh + 4.0f) + 8.0f);
+        const float listH = g.playlist.h - (compactLh + 4.0f) - 5.0f;
+        CHECK(listH >= 8.0f * (compactLh + 2.0f));
 
         // D: Tracker na cala szerokosc okna, pod gornym pasem.
         CHECK(g.tracker.x == doctest::Approx(gap));
@@ -81,6 +82,11 @@ TEST_CASE("settings: ui.layout serializuje sie jako classic / compact")
     CHECK(s.ui.layout == UiLayout::Classic);
 
     s.ui.layout = UiLayout::Compact;
+    s.ui.fontScaleTransport = 1.25f;
+    s.ui.fontScalePlaylist = 0.75f;
+    s.ui.fontScaleTracker = 0.65f;
+    s.ui.fontScaleInfo = 0.80f;
+    s.library.quickFoldersRoot = "C:/Music/Chiptune";
     const std::string json = toJson(s);
     CHECK(json.find("\"layout\": \"compact\"") != std::string::npos);
 
@@ -88,6 +94,11 @@ TEST_CASE("settings: ui.layout serializuje sie jako classic / compact")
     auto parsed = fromJson(json, &warns);
     REQUIRE(parsed.ok());
     CHECK(parsed.value().ui.layout == UiLayout::Compact);
+    CHECK(parsed.value().ui.fontScaleTransport == doctest::Approx(1.25f));
+    CHECK(parsed.value().ui.fontScalePlaylist == doctest::Approx(0.75f));
+    CHECK(parsed.value().ui.fontScaleTracker == doctest::Approx(0.65f));
+    CHECK(parsed.value().ui.fontScaleInfo == doctest::Approx(0.80f));
+    CHECK(parsed.value().library.quickFoldersRoot == "C:/Music/Chiptune");
     CHECK(warns.empty());
 
     // Nieznana wartosc -> domyslny Classic + ostrzezenie.

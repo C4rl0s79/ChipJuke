@@ -155,14 +155,20 @@ struct ScopedFontScale {
     explicit ScopedFontScale(bool active, float scale = CompactLayoutConfig::FONT_SCALE)
     {
         if (active) {
-            ImGui::PushFont(nullptr, ImGui::GetFontSize() * scale);
+            // Dear ImGui >= 1.92: PushFont przyjmuje rozmiar bazowy (przed pomnozeniem przez FontScaleDpi),
+            // wiec uzywamy FontSizeBase zamiast GetFontSize() (inaczej DPI skalowaloby sie podwojnie).
+            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * scale);
             pushed = true;
         }
     }
-    ~ScopedFontScale()
+    void pop()
     {
-        if (pushed) ImGui::PopFont();
+        if (pushed) {
+            ImGui::PopFont();
+            pushed = false;
+        }
     }
+    ~ScopedFontScale() { pop(); }
 };
 
 bool isCompactLayout(const PlayerView& view) noexcept
@@ -170,13 +176,21 @@ bool isCompactLayout(const PlayerView& view) noexcept
     return view.settings && view.settings->ui.layout == settings::UiLayout::Compact;
 }
 
+float effectivePanelFontScale(float overrideScale, bool compact, float compactDefault = CompactLayoutConfig::FONT_SCALE) noexcept
+{
+    if (overrideScale > 0.0f) return overrideScale;
+    return compact ? compactDefault : 1.0f;
+}
+
 } // namespace
 
 bool PlayerScreen::wantsAnimation(const PlayerView& v) const
 {
+    const bool scrollAnim = std::fabs(plScrollSmooth_ - static_cast<float>(plScroll_)) > 0.005f ||
+                            std::fabs(quickScrollSmooth_ - static_cast<float>(quickScroll_)) > 0.005f;
     return v.transport.state == TransportState::Playing || v.transport.state == TransportState::Loading ||
            v.loading || v.scan.active || v.playlistsLoading || dragging_ || seekDrag_ || volumeDrag_ || seekHold_ > 0 || vu_.active() ||
-           (browser_.isOpen() && browser_.loading());
+           scrollAnim || (browser_.isOpen() && browser_.loading());
 }
 
 void PlayerScreen::applyTransport(const NavEvent& ev, const PlayerView& view, PlayerActions& actions)
@@ -369,7 +383,8 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
     const float bodyH = H - bodyY - statusH - 2 * gap - hintSpace;
     // [E4] panele Playlista i Info ~70% dawnej szerokosci (wiecej miejsca dla wzorca), z rozsadnym minimum.
     const float leftW = std::clamp(W * 0.32f * kSidePanelScale, lh * 11.0f, lh * 21.0f);
-    const CompactWindowGeometry cg = compact ? computeCompactGeometry(W, H, lh, gap, statusH, hintSpace)
+    const float plFontOverride = view.settings ? view.settings->ui.fontScalePlaylist : 0.0f;
+    const CompactWindowGeometry cg = compact ? computeCompactGeometry(W, H, lh, gap, statusH, hintSpace, plFontOverride)
                                              : CompactWindowGeometry{};
     sideW_ = compact ? cg.info.w : leftW;
     const float rightX = leftW + 2 * gap;
@@ -469,6 +484,10 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
 {
     const Palette& p = palette();
     if (!beginPanel("##transport", x, y, w, h)) { ImGui::End(); return; }
+    const bool compact = isCompactLayout(view);
+    const float trScale = effectivePanelFontScale(view.settings ? view.settings->ui.fontScaleTransport : 0.0f,
+                                                  false, 1.0f);
+    ScopedFontScale fontGuard(std::fabs(trScale - 1.0f) > 0.005f, trScale);
     if (clickedInside()) nav.setFocus(Panel::Transport);
     tGrid_.begin();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -503,8 +522,13 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
     const char* labels[kTransportButtons] = {tr(Str::BtnPrev), tr(Str::BtnPlay), tr(Str::BtnPause),
                                              tr(Str::BtnStop),  tr(Str::BtnNext), tr(Str::BtnOpen)};
 
-    const float bs = std::min(h - bar - 12.0f * dpi, lh * 1.7f);
-    const float by = wp.y + bar + (h - bar - 6.0f * dpi - bs) * 0.5f;
+    const float seekBarH = compact ? 8.0f * dpi : 3.0f * dpi;
+    const float seekReserve = compact ? 18.0f * dpi : 12.0f * dpi;
+    const float titleRowH = compact ? lh * 1.65f : 0.0f;
+    const float ctrlTop = wp.y + bar + titleRowH;
+    const float bs = std::min(h - bar - titleRowH - seekReserve - 6.0f * dpi,
+                              lh * (compact ? 2.5f : 1.7f));
+    const float by = ctrlTop + std::max(2.0f * dpi, (h - bar - titleRowH - seekReserve - bs) * 0.5f);
     float bx = wp.x + 8.0f * dpi;
     for (int i = 0; i < kTransportButtons; ++i) {
         const ImVec2 a(bx, by), b(bx + bs, by + bs);
@@ -607,15 +631,26 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
     const float tx = bx + 8.0f * dpi;
     const float ty = by + (bs - lh) * 0.5f;
     dl->AddText(ImVec2(tx, ty), col32(p.text), tb);
-    const float titleX = tx + ImGui::CalcTextSize("00:00 / 00:00").x + lh;
     const std::string title = view.loading ? sanitizeForDisplay(view.loadingName) : trackTitle(view, jp(view));
-    clippedText(dl, titleX, volX0 - volLabelW - 8.0f * dpi, ty, col32(has ? p.accent : p.textDim), title.c_str());
+    if (compact) {
+        // W ukladzie Compact powiekszony, czytelny tytul na pelna szerokosc panelu Transport nad przyciskami.
+        ImFont* font = ImGui::GetFont();
+        const float titleFontSize = ImGui::GetFontSize() * 1.35f;
+        const float tty = wp.y + bar + std::max(2.0f * dpi, (titleRowH - titleFontSize) * 0.5f);
+        dl->PushClipRect(ImVec2(wp.x + 8.0f * dpi, wp.y + bar), ImVec2(wp.x + w - 8.0f * dpi, wp.y + bar + titleRowH), true);
+        dl->AddText(font, titleFontSize, ImVec2(wp.x + 8.0f * dpi, tty),
+                    col32(has ? p.accent : p.textDim), title.c_str());
+        dl->PopClipRect();
+    } else {
+        const float titleX = tx + ImGui::CalcTextSize("00:00 / 00:00").x + lh;
+        clippedText(dl, titleX, volX0 - volLabelW - 8.0f * dpi, ty, col32(has ? p.accent : p.textDim), title.c_str());
+    }
 
     // Pasek pozycji (mysz: klik/przeciaganie; klawiatura: Lewo/Prawo przy fokusie panelu).
     const float px = wp.x + 8.0f * dpi;
     const float pw = w - 16.0f * dpi;
-    const float py = wp.y + h - 6.0f * dpi;
-    const ImVec2 ha(px, py - 6.0f * dpi), hb(px + pw, py + 8.0f * dpi);
+    const float py = wp.y + h - (compact ? 12.0f * dpi : 6.0f * dpi);
+    const ImVec2 ha(px, py - 6.0f * dpi), hb(px + pw, py + seekBarH + 6.0f * dpi);
     if (!seekDrag_ && sb.length > 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
         ImGui::IsMouseHoveringRect(ha, hb)) {
         seekDrag_ = true;
@@ -632,15 +667,18 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
     const double frac = seekDrag_ ? seekFraction_
                                   : (sb.length ? static_cast<double>(sb.position) / static_cast<double>(sb.length) : 0.0);
     tGrid_.reg(1, 0);
-    if (ringAt(tGrid_, focused, 1, 0)) drawFocusRing(dl, ImVec2(px - 2.0f * dpi, py - 5.0f * dpi), ImVec2(px + pw + 2.0f * dpi, py + 7.0f * dpi), dpi);
-    dl->AddRectFilled(ImVec2(px, py), ImVec2(px + pw, py + 3.0f * dpi), col32(p.border));
-    dl->AddRectFilled(ImVec2(px, py), ImVec2(px + pw * static_cast<float>(frac), py + 3.0f * dpi), col32(p.accent));
+    if (ringAt(tGrid_, focused, 1, 0)) drawFocusRing(dl, ImVec2(px - 2.0f * dpi, py - 4.0f * dpi), ImVec2(px + pw + 2.0f * dpi, py + seekBarH + 4.0f * dpi), dpi);
+    dl->AddRectFilled(ImVec2(px, py), ImVec2(px + pw, py + seekBarH), col32(p.border));
+    dl->AddRectFilled(ImVec2(px, py), ImVec2(px + pw * static_cast<float>(frac), py + seekBarH), col32(p.accent));
     if (sb.length > 0) {
         const float kx = px + pw * static_cast<float>(frac);
-        dl->AddRectFilled(ImVec2(kx - 2.0f * dpi, py - 2.0f * dpi), ImVec2(kx + 2.0f * dpi, py + 5.0f * dpi), col32(p.text));
+        const float kw = compact ? 3.5f * dpi : 2.0f * dpi;
+        const float kh = compact ? 3.0f * dpi : 2.0f * dpi;
+        dl->AddRectFilled(ImVec2(kx - kw, py - kh), ImVec2(kx + kw, py + seekBarH + kh), col32(p.text));
     }
 
     tGrid_.end();
+    fontGuard.pop();
     ImGui::End();
 }
 
@@ -648,7 +686,9 @@ void PlayerScreen::drawInfo(NavInput& nav, const PlayerView& view, PlayerActions
 {
     const Palette& p = palette();
     if (!beginPanel("##info", x, y, w, h)) { ImGui::End(); return; }
-    ScopedFontScale fontGuard(isCompactLayout(view));
+    const float infoScale = effectivePanelFontScale(view.settings ? view.settings->ui.fontScaleInfo : 0.0f,
+                                                    isCompactLayout(view));
+    ScopedFontScale fontGuard(std::fabs(infoScale - 1.0f) > 0.005f, infoScale);
     if (clickedInside()) nav.setFocus(Panel::Info);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const bool focused = nav.focus() == Panel::Info;
@@ -754,9 +794,11 @@ void PlayerScreen::drawInfo(NavInput& nav, const PlayerView& view, PlayerActions
 
     // [E4] Wiersze sa zawijane do szerokosci panelu (tytuly, autorzy, notatki GD3, dlugie sciezki), wiec maja rozne
     // wysokosci; przewijanie jest w pikselach (krok = jeden wiersz tekstu), wspolna funkcja clampScroll.
+    // W ukladzie Compact (gdy panel Info jest szeroki) wyswietlamy dwie kolumny tekstu obok siebie.
+    const bool compact = isCompactLayout(view);
+    const bool twoCols = compact && w >= lh * 24.0f && rows.size() > 1;
     const float lineH = lh + 3.0f * dpi;
     infoStep_ = lineH;
-    const float labelW = lh * 6.5f;
     const float padX = 6.0f * dpi;
     const float bodyTop = wp.y + bar + 4.0f * dpi;
     const float bodyBottom = wp.y + h - 2.0f * dpi;
@@ -764,41 +806,98 @@ void PlayerScreen::drawInfo(NavInput& nav, const PlayerView& view, PlayerActions
     const float sbW = 4.0f * dpi;
     ImFont* font = ImGui::GetFont();
     const float fontSize = ImGui::GetFontSize();
-    auto wrapWidthOf = [&](const Row& r) { return std::max(lh, w - padX - (r.wide ? 0.0f : labelW) - sbW - 4.0f * dpi); };
-    std::vector<float> heights(rows.size());
-    float content = 0.0f;
-    for (std::size_t i = 0; i < rows.size(); ++i) {
-        const Row& r = rows[i];
-        const float vh = r.value.empty() ? 0.0f : ImGui::CalcTextSize(r.value.c_str(), nullptr, false, wrapWidthOf(r)).y;
-        heights[i] = std::max(lh, vh) + 3.0f * dpi;
-        content += heights[i];
-    }
-    infoViewH_ = viewH;
-    infoContentH_ = content;
-    if (ImGui::IsWindowHovered()) {
-        const float wheel = ImGui::GetIO().MouseWheel;
-        if (wheel != 0.0f) infoScrollPx_ -= wheel * 2.0f * lineH;
-    }
-    infoScrollPx_ = std::round(clampScroll(infoScrollPx_, content, viewH));
 
-    dl->PushClipRect(ImVec2(wp.x + 1.0f, bodyTop), ImVec2(wp.x + w - 1.0f, bodyBottom), true);
-    float ry = bodyTop - infoScrollPx_;
-    for (std::size_t i = 0; i < rows.size(); ++i) {
-        const Row& r = rows[i];
-        if (ry + heights[i] >= bodyTop && ry <= bodyBottom) {
-            dl->AddText(ImVec2(wp.x + padX, ry), col32(p.textDim), r.label.c_str());
-            if (!r.value.empty())
-                dl->AddText(font, fontSize, ImVec2(wp.x + padX + (r.wide ? 0.0f : labelW), ry),
-                            col32(r.notice ? p.notice : p.text), r.value.c_str(), nullptr, wrapWidthOf(r));
+    if (twoCols) {
+        const float colGap = 10.0f * dpi;
+        const float usableW = std::max(lh * 8.0f, w - 2.0f * padX - sbW - 4.0f * dpi);
+        const float colW = (usableW - colGap) * 0.5f;
+        const float labelW = std::min(lh * 5.8f, colW * 0.36f);
+        const std::size_t splitIdx = (rows.size() + 1) / 2;
+        auto wrapWidthOf = [&](const Row& r) { return std::max(lh, colW - (r.wide ? 0.0f : labelW)); };
+
+        std::vector<float> heights(rows.size());
+        float leftH = 0.0f, rightH = 0.0f;
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const Row& r = rows[i];
+            const float vh = r.value.empty() ? 0.0f : ImGui::CalcTextSize(r.value.c_str(), nullptr, false, wrapWidthOf(r)).y;
+            heights[i] = std::max(lh, vh) + 2.0f * dpi;
+            if (i < splitIdx) leftH += heights[i];
+            else rightH += heights[i];
         }
-        ry += heights[i];
-        if (ry > bodyBottom) break;
+        const float content = std::max(leftH, rightH);
+        infoViewH_ = viewH;
+        infoContentH_ = content;
+        if (ImGui::IsWindowHovered()) {
+            const float wheel = ImGui::GetIO().MouseWheel;
+            if (wheel != 0.0f) infoScrollPx_ -= wheel * 2.0f * lineH;
+        }
+        infoScrollPx_ = std::round(clampScroll(infoScrollPx_, content, viewH));
+
+        const float col0X = wp.x + padX;
+        const float col1X = col0X + colW + colGap;
+        const float sepX = col0X + colW + colGap * 0.5f;
+        dl->PushClipRect(ImVec2(wp.x + 1.0f, bodyTop), ImVec2(wp.x + w - 1.0f, bodyBottom), true);
+        dl->AddLine(ImVec2(sepX, bodyTop), ImVec2(sepX, bodyBottom), col32(p.border));
+        auto drawColumn = [&](std::size_t from, std::size_t to, float cx) {
+            float ry = bodyTop - infoScrollPx_;
+            for (std::size_t i = from; i < to; ++i) {
+                const Row& r = rows[i];
+                if (ry + heights[i] >= bodyTop && ry <= bodyBottom) {
+                    clippedText(dl, cx, cx + labelW - 2.0f * dpi, ry, col32(p.textDim), r.label.c_str());
+                    if (!r.value.empty())
+                        dl->AddText(font, fontSize, ImVec2(cx + (r.wide ? 0.0f : labelW), ry),
+                                    col32(r.notice ? p.notice : p.text), r.value.c_str(), nullptr, wrapWidthOf(r));
+                }
+                ry += heights[i];
+                if (ry > bodyBottom) break;
+            }
+        };
+        drawColumn(0, splitIdx, col0X);
+        drawColumn(splitIdx, rows.size(), col1X);
+        dl->PopClipRect();
+        if (content > viewH) {
+            const Thumb t = scrollThumb(infoScrollPx_, content, viewH, viewH, 8.0f * dpi);
+            dl->AddRectFilled(ImVec2(wp.x + w - sbW - dpi, bodyTop + t.pos), ImVec2(wp.x + w - dpi, bodyTop + t.pos + t.len), col32(p.border));
+        }
+    } else {
+        const float labelW = lh * 6.5f;
+        auto wrapWidthOf = [&](const Row& r) { return std::max(lh, w - padX - (r.wide ? 0.0f : labelW) - sbW - 4.0f * dpi); };
+        std::vector<float> heights(rows.size());
+        float content = 0.0f;
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const Row& r = rows[i];
+            const float vh = r.value.empty() ? 0.0f : ImGui::CalcTextSize(r.value.c_str(), nullptr, false, wrapWidthOf(r)).y;
+            heights[i] = std::max(lh, vh) + 3.0f * dpi;
+            content += heights[i];
+        }
+        infoViewH_ = viewH;
+        infoContentH_ = content;
+        if (ImGui::IsWindowHovered()) {
+            const float wheel = ImGui::GetIO().MouseWheel;
+            if (wheel != 0.0f) infoScrollPx_ -= wheel * 2.0f * lineH;
+        }
+        infoScrollPx_ = std::round(clampScroll(infoScrollPx_, content, viewH));
+
+        dl->PushClipRect(ImVec2(wp.x + 1.0f, bodyTop), ImVec2(wp.x + w - 1.0f, bodyBottom), true);
+        float ry = bodyTop - infoScrollPx_;
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const Row& r = rows[i];
+            if (ry + heights[i] >= bodyTop && ry <= bodyBottom) {
+                dl->AddText(ImVec2(wp.x + padX, ry), col32(p.textDim), r.label.c_str());
+                if (!r.value.empty())
+                    dl->AddText(font, fontSize, ImVec2(wp.x + padX + (r.wide ? 0.0f : labelW), ry),
+                                col32(r.notice ? p.notice : p.text), r.value.c_str(), nullptr, wrapWidthOf(r));
+            }
+            ry += heights[i];
+            if (ry > bodyBottom) break;
+        }
+        dl->PopClipRect();
+        if (content > viewH) { // wskaznik przewijania
+            const Thumb t = scrollThumb(infoScrollPx_, content, viewH, viewH, 8.0f * dpi);
+            dl->AddRectFilled(ImVec2(wp.x + w - sbW - dpi, bodyTop + t.pos), ImVec2(wp.x + w - dpi, bodyTop + t.pos + t.len), col32(p.border));
+        }
     }
-    dl->PopClipRect();
-    if (content > viewH) { // wskaznik przewijania
-        const Thumb t = scrollThumb(infoScrollPx_, content, viewH, viewH, 8.0f * dpi);
-        dl->AddRectFilled(ImVec2(wp.x + w - sbW - dpi, bodyTop + t.pos), ImVec2(wp.x + w - dpi, bodyTop + t.pos + t.len), col32(p.border));
-    }
+    fontGuard.pop();
     ImGui::End();
 }
 
@@ -808,7 +907,8 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
     const Palette& p = palette();
     if (!beginPanel("##tracker", x, y, w, h)) { ImGui::End(); return; }
     const bool compact = isCompactLayout(view);
-    ScopedFontScale fontGuard(compact);
+    const float trkScale = effectivePanelFontScale(view.settings ? view.settings->ui.fontScaleTracker : 0.0f, compact);
+    ScopedFontScale fontGuard(std::fabs(trkScale - 1.0f) > 0.005f, trkScale);
     if (clickedInside()) nav.setFocus(Panel::Tracker);
     kGrid_.begin();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -861,6 +961,7 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
         visCols_ = 0;
         kGrid_.reg(1, 0);
         kGrid_.end();
+        fontGuard.pop();
         ImGui::End();
         return;
     }
@@ -876,8 +977,6 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
     const float headH = lh + 4.0f * dpi;
     const float devH = lh + 2.0f * dpi;
     const int cellChars = showFx ? kCellCharsFx : kCellCharsNoFx;
-    const float colW = compact ? compactChannelColumnWidth(cw, cellChars) : channelColumnWidth(cw, cellChars);
-    colWidthPx_ = colW;
     int digits = 2;
     if (pat && pat->rowCount > 1)
         for (std::uint64_t v = (pat->rowCount - 1) >> 8; v != 0; v >>= 4) ++digits; // 2 cyfry do 0xFF
@@ -887,6 +986,13 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
     const float viewL = left + numW;
     const float rightEdge = wp.x + w - 4.0f * dpi;
     const float viewW = std::max(1.0f, rightEdge - viewL);
+    const float baseColW = compact ? compactChannelColumnWidth(cw, cellChars) : channelColumnWidth(cw, cellChars);
+    // W ukladzie Compact automatycznie rozszerzamy kolumny (i pary oscyloskopow nad nimi),
+    // aby przy mniejszej liczbie kanalow wzorzec zawsze wypelnial cala szerokosc okna.
+    const float colW = (compact && nch > 0 && static_cast<float>(nch) * baseColW < viewW)
+                           ? std::floor(viewW / static_cast<float>(nch))
+                           : baseColW;
+    colWidthPx_ = colW;
     const float content = contentWidth(nch, colW);
     const bool scrollable = content > viewW + 0.5f;
     const float sbH = scrollable ? 9.0f * dpi : 0.0f;
@@ -1193,6 +1299,7 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
     }
     kGrid_.reg(1, 0);
     kGrid_.end();
+    fontGuard.pop();
     ImGui::End();
 }
 

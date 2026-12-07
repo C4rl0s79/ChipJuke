@@ -304,14 +304,28 @@ TEST_CASE("engine: PsfDecoder generuje dzwiek, wycisza glosy SPU i obsluguje see
     REQUIRE(dec->start().ok());
 
     std::vector<float> buf(2u * kMaxBlockFrames, 0.0f);
+    ScopeBlock scope{};
     double maxRms = 0.0;
+    double ch0Peak = 0.0;
+    double ch1Peak = 0.0;
+    double ch5Peak = 0.0;
     for (int i = 0; i < 16; ++i) {
-        const auto rr = dec->render(buf.data(), kMaxBlockFrames, nullptr);
+        const auto rr = dec->render(buf.data(), kMaxBlockFrames, &scope);
         REQUIRE(rr.frames == kMaxBlockFrames);
         CHECK_FALSE(rr.ended);
+        CHECK(scope.extraStreamCount == 24);
+        CHECK((scope.extraDesc[0].flags & kScopeStreamAvailable) != 0);
+        for (std::uint32_t f = 0; f < scope.frames; ++f) {
+            ch0Peak = std::max<double>(ch0Peak, std::fabs(scope.extra[0][f]));
+            ch1Peak = std::max<double>(ch1Peak, std::fabs(scope.extra[1][f]));
+            ch5Peak = std::max<double>(ch5Peak, std::fabs(scope.extra[5][f]));
+        }
         maxRms = std::max(maxRms, computeRms(buf));
     }
     CHECK(maxRms > 0.02);
+    CHECK(ch0Peak > 0.02);
+    CHECK(ch1Peak > 0.02);
+    CHECK(ch5Peak < 1e-4);
 
     // Wycisz wszystkie 24 glosy SPU -> po oproznieniu biezacego bloku SPU (~256 probek) idealna cisza.
     dec->setMute(0, MuteMask{0x00FFFFFFu, 0u});
