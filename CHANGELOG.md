@@ -3,6 +3,32 @@
 Format: [Keep a Changelog](https://keepachangelog.com/). Versioning: [Semantic Versioning](https://semver.org/).
 Pre-release suffixes (`-rc1`) are stored in `VGMPLAY_VERSION_SUFFIX` in `CMakeLists.txt`.
 
+## [1.2.0] - 2026-12-07
+
+### Added
+- **PlayStation 1 PSF / MINIPSF + PSFLIB** playback via bundled `libupse` (GPL-2.0):
+  24-channel Sony SPU audio, per-channel mute/solo, seeking, 44.1 kHz per-voice oscilloscopes,
+  and tracker pattern view with notes, volume, and `===` (`NoteOff`), plus safe `_lib` / `_libN` resolution.
+- **Switchable Compact layout** (`F10 -> Layout`):
+  full-width tracker with 2-row channel oscilloscopes, auto-expanding tracker columns to fill available width,
+  expanded top bar (≥ 8 visible playlist rows, larger Transport buttons, enlarged track title and 8 px seek bar),
+  and 2-column `INFO GD3` panel.
+- **Quick folder browser** beside the playlist (`1/3` folders, `2/3` playlist) in Compact layout:
+  configurable Library root folder (`F10` or `...`), one-click folder loading and immediate playback,
+  separate playlists for `.m3u`, `.m3u8`, `.mo3` and subfolders (`F10 -> Folder click`), and automatic deduplication.
+- **Per-panel font size settings** (`F10 -> Font: Transport / Playlist / Pattern / Info`, `Auto` or `50%–200%`).
+- **Smooth sub-pixel scrolling** for the playlist and folder browser.
+
+### Fixed
+- **Dear ImGui 1.93 DPI scaling**: fixed Compact panel fonts shrinking on 150% DPI displays (`FontSizeBase * scale`)
+  and eliminated `Missing PopFont()` / `Calling PopFont() too many times!` errors.
+- **PS1 SPU channel oscilloscopes**: stepped `upse_ps1_spu_render` in 1-sample (`<= 768` cycle) chunks to eliminate
+  blocky/square waveform artifacts after `upse_ps1_counter_sleep`.
+- **Library folder scanner**: synced default `ScanOptions::extensions` with `format::supportedExtensions()` (now scans
+  PSF, MINIPSF, SID, S98, DRO, GYM, MOD/XM/S3M/IT/MO3, etc.) and fixed `FindFirstFileExW` double-backslash failure
+  when scanning drive roots (e.g. `D:\`).
+- **M3U import**: `M3U wej.` / `Ctrl+I` now appends deduplicated tracks to the active playlist instead of creating a new playlist.
+
 ## [1.1.0] - 2026-12-02
 
 ### Added

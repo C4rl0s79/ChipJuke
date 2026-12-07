@@ -311,6 +311,22 @@ TEST_CASE("library: katalog usuniety w trakcie skanu nie crashuje (Warning zamia
     CHECK(r.files.size() == 2);
 }
 
+TEST_CASE("library: domyslny skan obejmuje wszystkie obslugiwane formaty (PSF, SID, MOD, S98, DRO, GYM)")
+{
+    TempDir td;
+    touch(td.path / "ps1" / "01.psf");
+    touch(td.path / "ps1" / "02.minipsf");
+    touch(td.path / "ps1" / "game.psflib");   // biblioteka PSF - nie jest samodzielnym utworem
+    touch(td.path / "c64" / "tune.sid");
+    touch(td.path / "amiga" / "song.mod");
+    touch(td.path / "pc98" / "track.s98");
+    touch(td.path / "dos" / "adlib.dro");
+    touch(td.path / "md" / "sonic.gym");
+    touch(td.path / "notes.txt");
+    const ScanResult r = runScan(td.path);
+    CHECK(r.files.size() == 7);
+}
+
 // ---------------------------------------------------------------------------
 // Metadane i cache (dodatek E2)
 // ---------------------------------------------------------------------------

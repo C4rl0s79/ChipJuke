@@ -22,7 +22,24 @@ using namespace detail;
 
 namespace {
 
-constexpr int kSettingsRows = 12;   // 0 audio, 1..7 odtwarzanie/UI, 8 sciezki sieciowe, 9 podpowiedzi, 10 przypisania, 11 uklad okna
+constexpr int kSettingsRows = 18;   // 0..15 jak wyzej, 16 folder root, 17 tryb klikniecia folderu
+
+float stepPanelFontScale(float cur, int dir)
+{
+    // 0.0 (Auto) <-> 0.50 .. 2.00 co 0.05 (5%).
+    if (cur <= 0.0f) return dir > 0 ? 0.50f : 2.00f;
+    const int pct = static_cast<int>(std::lround(cur * 100.0f)) + dir * 5;
+    if (pct < 50 || pct > 200) return 0.0f; // powrot do Auto
+    return static_cast<float>(pct) / 100.0f;
+}
+
+std::string formatPanelFontScale(float v)
+{
+    if (v <= 0.0f) return tr(Str::SetAuto);
+    char b[32];
+    std::snprintf(b, sizeof b, "%d%%", static_cast<int>(std::lround(v * 100.0f)));
+    return b;
+}
 
 std::string fmt1(const char* f, const char* a)
 {
@@ -39,7 +56,7 @@ void PlayerScreen::openDialog(DlgKind k, std::size_t index, std::string text)
     dlg_.kind = k;
     dlg_.index = index;
     dlg_.text = std::move(text);
-    dlg_.focusText = k == DlgKind::NewList || k == DlgKind::RenameList;
+    dlg_.focusText = k == DlgKind::NewList || k == DlgKind::RenameList || k == DlgKind::SetFoldersRoot;
     dlg_.sel = k == DlgKind::DeleteList || k == DlgKind::DeleteEntry ? 1 : 0;   // NetworkConfirm: domyslnie "Nie"
 }
 
@@ -77,6 +94,14 @@ void PlayerScreen::confirmDialog(const PlayerView& view, PlayerActions& actions)
             break;
         }
         default: break;
+        }
+        break;
+    case DlgKind::SetFoldersRoot:
+        if (view.settings) {
+            settings::Settings s = *view.settings;
+            s.library.quickFoldersRoot = d.text;
+            actions.applySettings(s);
+            quickDirInit_ = false;
         }
         break;
     case DlgKind::None: break;
@@ -117,6 +142,15 @@ void PlayerScreen::changeSetting(int row, int dir, const PlayerView& view, Playe
     case 9: s.ui.showButtonHints = !s.ui.showButtonHints; break;
     case 11: s.ui.layout = s.ui.layout == settings::UiLayout::Classic ? settings::UiLayout::Compact
                                                                       : settings::UiLayout::Classic; break;
+    case 12: s.ui.fontScaleTransport = stepPanelFontScale(s.ui.fontScaleTransport, dir); break;
+    case 13: s.ui.fontScalePlaylist = stepPanelFontScale(s.ui.fontScalePlaylist, dir); break;
+    case 14: s.ui.fontScaleTracker = stepPanelFontScale(s.ui.fontScaleTracker, dir); break;
+    case 15: s.ui.fontScaleInfo = stepPanelFontScale(s.ui.fontScaleInfo, dir); break;
+    case 17:
+        s.library.folderClickMode = s.library.folderClickMode == settings::FolderClickMode::ReplaceActive
+                                        ? settings::FolderClickMode::SeparatePlaylists
+                                        : settings::FolderClickMode::ReplaceActive;
+        break;
     default: return;
     }
     actions.applySettings(s);
@@ -134,7 +168,7 @@ void PlayerScreen::activateSetting(int row, int dir, const PlayerView& view, Pla
 void PlayerScreen::applyModal(const NavEvent& ev, const PlayerView& view, PlayerActions& actions)
 {
     if (bindingsOpen_) { applyBindings(ev, view, actions); return; }
-    if (settingsOpen_ && dlg_.kind != DlgKind::NetworkConfirm) {
+    if (settingsOpen_ && dlg_.kind != DlgKind::NetworkConfirm && dlg_.kind != DlgKind::SetFoldersRoot) {
         switch (ev.action) {
         case Action::Back:
         case Action::ToggleSettings:
@@ -148,6 +182,11 @@ void PlayerScreen::applyModal(const NavEvent& ev, const PlayerView& view, Player
             if (ev.repeat) break;
             if (setSel_ == 0) { actions.refreshAudioDevices(); break; }   // odswiezenie listy urzadzen
             if (setSel_ == 10) { openBindings(view); break; }
+            if (setSel_ == 16) {
+                openDialog(DlgKind::SetFoldersRoot, 0,
+                           view.settings ? view.settings->library.quickFoldersRoot : std::string());
+                break;
+            }
             activateSetting(setSel_, +1, view, actions);
             break;
         case Action::PlayPause: if (!ev.repeat) actions.togglePlay(); break;
@@ -197,7 +236,7 @@ void PlayerScreen::drawModal(NavInput& nav, const PlayerView& view, PlayerAction
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), col32(p.overlay));
     if (bindingsOpen_) drawBindings(nav, view, actions, W, H);
-    else if (settingsOpen_ && dlg_.kind != DlgKind::NetworkConfirm) drawSettings(view, actions, W, H);
+    else if (settingsOpen_ && dlg_.kind != DlgKind::NetworkConfirm && dlg_.kind != DlgKind::SetFoldersRoot) drawSettings(view, actions, W, H);
     else if (dlg_.kind == DlgKind::None && browser_.isOpen()) drawBrowser(nav, view, actions, W, H);   // [E4]
     else drawDialog(view, actions, W, H);
     ImGui::End();
@@ -210,9 +249,9 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
     const float dpi = ImGui::GetStyle().FontScaleDpi;
     const float lh = ImGui::GetTextLineHeight();
     const ImGuiIO& io = ImGui::GetIO();
-    const float rowH = lh * 1.6f;
+    const float rowH = std::min(lh * 1.45f, std::max(lh * 1.1f, (H - lh * 13.0f) / static_cast<float>(kSettingsRows)));
     const float bw = std::min(W - 8.0f * dpi, lh * 46.0f);
-    const float bh = lh * 2.0f + rowH * kSettingsRows + lh * 10.4f;
+    const float bh = std::min(H - 8.0f * dpi, lh * 1.8f + rowH * kSettingsRows + lh * 9.8f);
     const float x0 = (W - bw) * 0.5f;
     const float y0 = std::max(4.0f * dpi, (H - bh) * 0.5f);
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), col32(p.dialog));
@@ -264,6 +303,19 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
     rows.push_back({Str::SetLayout,
                     tr(s.ui.layout == settings::UiLayout::Compact ? Str::SetLayoutCompact : Str::SetLayoutClassic),
                     true});
+    rows.push_back({Str::SetFontTransport, formatPanelFontScale(s.ui.fontScaleTransport), true});
+    rows.push_back({Str::SetFontPlaylist, formatPanelFontScale(s.ui.fontScalePlaylist), true});
+    rows.push_back({Str::SetFontTracker, formatPanelFontScale(s.ui.fontScaleTracker), true});
+    rows.push_back({Str::SetFontInfo, formatPanelFontScale(s.ui.fontScaleInfo), true});
+    rows.push_back({Str::SetFoldersRoot,
+                    s.library.quickFoldersRoot.empty() ? std::string(tr(Str::SetFoldersRootEmpty))
+                                                       : sanitizeForDisplay(s.library.quickFoldersRoot),
+                    false});
+    rows.push_back({Str::SetFolderClickMode,
+                    tr(s.library.folderClickMode == settings::FolderClickMode::SeparatePlaylists
+                           ? Str::SetFolderModeSeparate
+                           : Str::SetFolderModeReplace),
+                    true});
 
     float ry = y0 + bar + lh * 0.6f;
     for (int i = 0; i < kSettingsRows; ++i) {
@@ -273,7 +325,9 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
         if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             setSel_ = i;
             if (i == 10) openBindings(view);
-            else if (r.adjustable) {
+            else if (i == 16) {
+                openDialog(DlgKind::SetFoldersRoot, 0, s.library.quickFoldersRoot);
+            } else if (r.adjustable) {
                 const float mx = io.MousePos.x;
                 if (mx >= valX0) activateSetting(i, mx < (valX0 + valX1) * 0.5f ? -1 : +1, view, actions);
             }
@@ -285,7 +339,7 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
         const ImU32 tc = col32(isSel ? p.cursorText : p.text);
         const float ty = ry + (rowH - lh) * 0.5f;
         clippedText(dl, labelX, valX0 - 6.0f * dpi, ty, tc, tr(r.label));
-        std::string v = r.adjustable ? "<  " + r.value + "  >" : (i == 10 ? "[ " + r.value + " ]" : r.value);
+        std::string v = r.adjustable ? "<  " + r.value + "  >" : ((i == 10 || i == 16) ? "[ " + r.value + " ]" : r.value);
         clippedText(dl, valX0, valX1, ty, col32(isSel ? p.cursorText : (r.adjustable ? p.accent : p.textDim)), v.c_str());
         ry += rowH;
     }
@@ -320,6 +374,7 @@ void PlayerScreen::drawDialog(const PlayerView& view, PlayerActions& actions, fl
     switch (dlg_.kind) {
     case DlgKind::NewList: title = tr(Str::DlgNewList); break;
     case DlgKind::RenameList: title = tr(Str::DlgRenameList); break;
+    case DlgKind::SetFoldersRoot: title = tr(Str::DlgFoldersRoot); break;
     case DlgKind::DeleteList: {
         title = tr(Str::PlDelete);
         const bool ok = view.playlists && dlg_.index < view.playlists->playlistCount();
@@ -362,7 +417,8 @@ void PlayerScreen::drawDialog(const PlayerView& view, PlayerActions& actions, fl
     case DlgKind::None: return;
     }
 
-    const bool textMode = dlg_.kind == DlgKind::NewList || dlg_.kind == DlgKind::RenameList;
+    const bool textMode = dlg_.kind == DlgKind::NewList || dlg_.kind == DlgKind::RenameList ||
+                          dlg_.kind == DlgKind::SetFoldersRoot;
     const float bodyH = body.empty() ? 0.0f
                                      : ImGui::CalcTextSize(body.c_str(), nullptr, false, textW).y + lh * 0.6f;
     const float itemH = lh * 1.5f;
@@ -388,12 +444,12 @@ void PlayerScreen::drawDialog(const PlayerView& view, PlayerActions& actions, fl
     if (textMode) {
         dl->AddText(ImVec2(cx, cy), col32(p.textDim), tr(Str::DlgName));
         cy += lh * 1.3f;
-        char buf[260];
+        char buf[520];
         std::snprintf(buf, sizeof buf, "%s", dlg_.text.c_str());
         ImGui::SetCursorScreenPos(ImVec2(cx, cy));
         ImGui::SetNextItemWidth(textW);
         if (dlg_.focusText) { ImGui::SetKeyboardFocusHere(); dlg_.focusText = false; }
-        const bool entered = ImGui::InputText("##name", buf, 256, ImGuiInputTextFlags_EnterReturnsTrue);
+        const bool entered = ImGui::InputText("##name", buf, 512, ImGuiInputTextFlags_EnterReturnsTrue);
         dlg_.text = buf;
         cy += lh * 1.9f;
         if (clickOk && entered) { confirmDialog(view, actions); return; }

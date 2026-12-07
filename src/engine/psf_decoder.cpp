@@ -76,11 +76,22 @@ public:
             toProduce = static_cast<std::uint32_t>(tl_.totalFrames - pos_);
         }
 
+        if (scope) {
+            scope->extraStreamCount = static_cast<std::uint8_t>(kSpuVoices);
+            for (std::uint16_t ch = 0; ch < kSpuVoices; ++ch)
+                scope->extraDesc[ch] = ScopeStreamDesc{0, ch, kScopeStreamAvailable};
+        }
+
         if (cfg_.sampleRate == kNativeRate) {
             ensureNativeFrames(toProduce);
             for (std::uint32_t i = 0; i < toProduce; ++i) {
                 const float l = static_cast<float>(fifo_[fifoRead_ * 2]) * kInvInt16 * volume_;
                 const float r = static_cast<float>(fifo_[fifoRead_ * 2 + 1]) * kInvInt16 * volume_;
+                if (scope && i < kMaxBlockFrames) {
+                    const float* chRow = chanFifo_.data() + fifoRead_ * kSpuVoices;
+                    for (std::uint16_t ch = 0; ch < kSpuVoices; ++ch)
+                        scope->extra[ch][i] = chRow[ch];
+                }
                 ++fifoRead_;
                 interleavedLR[i * 2] = std::clamp(l, -1.0f, 1.0f);
                 interleavedLR[i * 2 + 1] = std::clamp(r, -1.0f, 1.0f);
@@ -92,16 +103,23 @@ public:
                 const std::size_t idx = static_cast<std::size_t>(resampFrac_);
                 const double frac = resampFrac_ - static_cast<double>(idx);
                 ensureNativeFrames(idx + 2);
-                const std::size_t i0 = (fifoRead_ + idx) * 2;
-                const std::size_t i1 = (fifoRead_ + idx + 1) * 2;
-                const float l0 = static_cast<float>(fifo_[i0]);
-                const float r0 = static_cast<float>(fifo_[i0 + 1]);
-                const float l1 = static_cast<float>(fifo_[i1]);
-                const float r1 = static_cast<float>(fifo_[i1 + 1]);
+                const std::size_t f0 = fifoRead_ + idx;
+                const std::size_t f1 = f0 + 1;
+                const float l0 = static_cast<float>(fifo_[f0 * 2]);
+                const float r0 = static_cast<float>(fifo_[f0 * 2 + 1]);
+                const float l1 = static_cast<float>(fifo_[f1 * 2]);
+                const float r1 = static_cast<float>(fifo_[f1 * 2 + 1]);
                 const float l = static_cast<float>(l0 + (l1 - l0) * frac) * kInvInt16 * volume_;
                 const float r = static_cast<float>(r0 + (r1 - r0) * frac) * kInvInt16 * volume_;
                 interleavedLR[i * 2] = std::clamp(l, -1.0f, 1.0f);
                 interleavedLR[i * 2 + 1] = std::clamp(r, -1.0f, 1.0f);
+                if (scope && i < kMaxBlockFrames) {
+                    const float* c0 = chanFifo_.data() + f0 * kSpuVoices;
+                    const float* c1 = chanFifo_.data() + f1 * kSpuVoices;
+                    const float f = static_cast<float>(frac);
+                    for (std::uint16_t ch = 0; ch < kSpuVoices; ++ch)
+                        scope->extra[ch][i] = c0[ch] + (c1[ch] - c0[ch]) * f;
+                }
                 resampFrac_ += step;
                 const std::size_t consume = static_cast<std::size_t>(resampFrac_);
                 if (consume > 0) {
@@ -224,6 +242,8 @@ public:
         }
         exeBytes_.clear();
         fifo_.clear();
+        chanFifo_.clear();
+        pendingChan_.clear();
         fifoRead_ = 0;
         started_ = false;
         ended_ = false;
@@ -340,6 +360,8 @@ private:
             spu->decayend = 0;
 
             fifo_.clear();
+            chanFifo_.clear();
+            pendingChan_.clear();
             fifoRead_ = 0;
             resampFrac_ = 0.0;
             return true;
@@ -363,6 +385,7 @@ private:
         const std::size_t totalFrames = fifo_.size() / 2;
         if (fifoRead_ >= totalFrames) {
             fifo_.clear();
+            chanFifo_.clear();
             fifoRead_ = 0;
             return;
         }
@@ -370,6 +393,9 @@ private:
             const std::size_t rem = totalFrames - fifoRead_;
             std::memmove(fifo_.data(), fifo_.data() + fifoRead_ * 2, rem * 2 * sizeof(std::int16_t));
             fifo_.resize(rem * 2);
+            std::memmove(chanFifo_.data(), chanFifo_.data() + fifoRead_ * kSpuVoices,
+                         rem * kSpuVoices * sizeof(float));
+            chanFifo_.resize(rem * kSpuVoices);
             fifoRead_ = 0;
         }
     }
@@ -380,31 +406,86 @@ private:
         auto* spu = static_cast<upse_spu_state_t*>(ins_->spu);
         std::array<int, kSpuVoices> savedL{};
         std::array<int, kSpuVoices> savedR{};
+        std::array<float, kSpuVoices> chSample{};
 
         // Ogranicznik bezpieczenstwa przed zawieszeniem na uszkodzonych/fuzzowanych obrazach PS-X EXE.
         constexpr int kMaxStepsPerChunk = 250000;
         for (int step = 0; step < kMaxStepsPerChunk; ++step) {
             const std::uint32_t m = mask_.main;
-            if (m != 0) {
-                for (int ch = 0; ch < kSpuVoices; ++ch) {
-                    if ((m >> ch) & 1u) {
-                        savedL[ch] = spu->s_chan[ch].iLeftVolume;
-                        savedR[ch] = spu->s_chan[ch].iRightVolume;
-                        spu->s_chan[ch].iLeftVolume = 0;
-                        spu->s_chan[ch].iRightVolume = 0;
+            // Krokuj SPU maksymalnie po 768 cykli (= 1 probka @ 44100 Hz), zeby przechwytywac
+            // prawdziwy, gladki przebieg 44100 Hz dla kazdego z 24 glosow (nawet po dlugim
+            // przeskoku licznika w upse_ps1_counter_sleep(), bez efektu schodkow/kwadratow).
+            auto* ctr = static_cast<upse_psx_counter_state_t*>(ins_->ctrstate);
+            u32 pendingCycles = 0;
+            if (ins_->cpustate.cycle < ctr->last)
+                pendingCycles = (0xFFFFFFFFu - ctr->last) + ins_->cpustate.cycle;
+            else
+                pendingCycles = ins_->cpustate.cycle - ctr->last;
+
+            int keepGoing = 1;
+            if (pendingCycles >= 16u) {
+                constexpr u32 kCyclesPerSample = 768u;
+                while (pendingCycles >= 16u) {
+                    const u32 chunk = pendingCycles > kCyclesPerSample ? kCyclesPerSample : pendingCycles;
+                    if (m != 0) {
+                        for (int ch = 0; ch < kSpuVoices; ++ch) {
+                            if ((m >> ch) & 1u) {
+                                savedL[ch] = spu->s_chan[ch].iLeftVolume;
+                                savedR[ch] = spu->s_chan[ch].iRightVolume;
+                                spu->s_chan[ch].iLeftVolume = 0;
+                                spu->s_chan[ch].iRightVolume = 0;
+                            }
+                        }
+                    }
+
+                    const std::size_t prevSpuFrames =
+                        static_cast<std::size_t>(spu->pS - reinterpret_cast<s16*>(spu->pSpuBuffer)) / 2u;
+                    keepGoing = upse_ps1_spu_render(spu, chunk);
+                    const std::size_t curSpuFrames =
+                        static_cast<std::size_t>(spu->pS - reinterpret_cast<s16*>(spu->pSpuBuffer)) / 2u;
+
+                    if (m != 0) {
+                        for (int ch = 0; ch < kSpuVoices; ++ch) {
+                            if ((m >> ch) & 1u) {
+                                spu->s_chan[ch].iLeftVolume = savedL[ch];
+                                spu->s_chan[ch].iRightVolume = savedR[ch];
+                            }
+                        }
+                    }
+
+                    if (curSpuFrames > prevSpuFrames) {
+                        for (int ch = 0; ch < kSpuVoices; ++ch) {
+                            const SPUCHAN& sc = spu->s_chan[ch];
+                            float v = 0.0f;
+                            if (sc.bOn != 0 && sc.bStop == 0) {
+                                const int ml = (sc.sval * sc.iLeftVolume) >> 15;
+                                const int mr = (sc.sval * sc.iRightVolume) >> 15;
+                                v = std::clamp(static_cast<float>(ml + mr) * (0.5f * kInvInt16) * volume_, -1.0f, 1.0f);
+                            }
+                            chSample[static_cast<std::size_t>(ch)] = v;
+                        }
+                        try {
+                            const std::size_t delta = curSpuFrames - prevSpuFrames;
+                            const std::size_t oldSz = pendingChan_.size();
+                            pendingChan_.resize(oldSz + delta * kSpuVoices);
+                            for (std::size_t d = 0; d < delta; ++d) {
+                                std::memcpy(pendingChan_.data() + oldSz + d * kSpuVoices,
+                                            chSample.data(), kSpuVoices * sizeof(float));
+                            }
+                        } catch (...) {
+                        }
+                    }
+
+                    pendingCycles -= chunk;
+                    if (!keepGoing) break;
+
+                    // Jesli bufor SPU jest juz gotowy do sfinalizowania, zaktualizuj ctr->last i oddaj chunk
+                    // (bez przepełnienia pSpuBuffer przy bardzo dlugim skoku counter_sleep).
+                    if ((reinterpret_cast<u8*>(spu->pS) - reinterpret_cast<u8*>(spu->pSpuBuffer)) > 1024) {
+                        break;
                     }
                 }
-            }
-
-            const int keepGoing = upse_ps1_counter_run(ins_.get());
-
-            if (m != 0) {
-                for (int ch = 0; ch < kSpuVoices; ++ch) {
-                    if ((m >> ch) & 1u) {
-                        spu->s_chan[ch].iLeftVolume = savedL[ch];
-                        spu->s_chan[ch].iRightVolume = savedR[ch];
-                    }
-                }
+                ctr->last = ins_->cpustate.cycle - pendingCycles;
             }
 
             if (!keepGoing) return false;
@@ -413,10 +494,18 @@ private:
             const int rendered = upse_ps1_spu_finalize_count(spu, &samples);
             if (rendered > 0 && samples != nullptr) {
                 try {
+                    const std::size_t rFrames = static_cast<std::size_t>(rendered);
                     const std::size_t oldSz = fifo_.size();
-                    fifo_.resize(oldSz + static_cast<std::size_t>(rendered) * 2u);
-                    std::memcpy(fifo_.data() + oldSz, samples,
-                                static_cast<std::size_t>(rendered) * 2u * sizeof(std::int16_t));
+                    fifo_.resize(oldSz + rFrames * 2u);
+                    std::memcpy(fifo_.data() + oldSz, samples, rFrames * 2u * sizeof(std::int16_t));
+
+                    // Zsynchronizuj chanFifo_ dokladnie do liczby klatek w fifo_.
+                    pendingChan_.resize(rFrames * kSpuVoices, 0.0f);
+                    const std::size_t oldChSz = chanFifo_.size();
+                    chanFifo_.resize(oldChSz + rFrames * kSpuVoices);
+                    std::memcpy(chanFifo_.data() + oldChSz, pendingChan_.data(),
+                                rFrames * kSpuVoices * sizeof(float));
+                    pendingChan_.clear();
                 } catch (...) {
                     return false;
                 }
@@ -437,6 +526,7 @@ private:
                 try {
                     const std::size_t missing = needed - availableNativeFrames();
                     fifo_.resize(fifo_.size() + missing * 2u, 0);
+                    chanFifo_.resize(chanFifo_.size() + missing * kSpuVoices, 0.0f);
                 } catch (...) {
                 }
                 break;
@@ -458,6 +548,8 @@ private:
     PlaybackTimeline tl_;
     MuteMask mask_;
     std::vector<std::int16_t> fifo_;
+    std::vector<float> chanFifo_;
+    std::vector<float> pendingChan_;
     std::size_t fifoRead_ = 0;
     double resampFrac_ = 0.0;
 

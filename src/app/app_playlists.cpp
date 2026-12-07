@@ -2,12 +2,15 @@
 // Wszystko na watku UI; operacje na dysku zleca IoWorker (osobny watek), skan folderu - ScanJob.
 #include "app_controller.h"
 
+#include "vgmplay_ui/file_browser.h"
 #include "vgmplay_ui/pattern_view.h"
 #include "vgmplay_ui/strings.h"
 
 #include <algorithm>
 #include <cwctype>
 #include <random>
+#include <set>
+#include <utility>
 
 namespace vgmplay::app {
 namespace fs = std::filesystem;
@@ -51,6 +54,36 @@ std::string trim(const std::string& s)
     if (a == std::string::npos) return {};
     const auto b = s.find_last_not_of(" \t\r\n");
     return s.substr(a, b - a + 1);
+}
+
+std::string lowerExt(const fs::path& p)
+{
+    std::string e = u8(p.extension());
+    for (char& c : e) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return e;
+}
+
+std::string safePlaylistName(const fs::path& p, const char* fallback)
+{
+    std::string s = p.filename().empty() ? u8(p) : u8(p.filename());
+    s = trim(truncUtf8(s, 100));
+    return s.empty() ? std::string(fallback) : s;
+}
+
+void deduplicateEntries(std::vector<playlist::Entry>& entries, const playlist::Playlist* existing)
+{
+    std::set<std::pair<std::wstring, std::uint16_t>> seen;
+    if (existing) {
+        for (const auto& e : existing->entries) seen.emplace(ui::pathKey(e.path), e.subtrack);
+    }
+    std::vector<playlist::Entry> out;
+    out.reserve(entries.size());
+    for (auto& e : entries) {
+        if (seen.emplace(ui::pathKey(e.path), e.subtrack).second) out.push_back(std::move(e));
+    }
+    entries = std::move(out);
 }
 
 } // namespace
@@ -507,9 +540,161 @@ void AppController::addClassifiedNow(const std::vector<ClassifiedPath>& paths, c
     }
 }
 
-void AppController::addFolderNow(const fs::path& folder, const std::string& listName)
+std::size_t AppController::ensurePlaylist(const std::string& name, bool activate)
 {
-    auto r = library::ScanJob::start(folder);
+    const std::string clean = name.empty() ? std::string("Playlist") : trim(truncUtf8(name, 100));
+    const std::string finalName = clean.empty() ? std::string("Playlist") : clean;
+    if (const auto found = findList(finalName)) {
+        if (activate) (void)model_.setActive(*found);
+        return *found;
+    }
+    auto r = model_.addPlaylist(finalName);
+    if (r.ok()) {
+        if (activate) (void)model_.setActive(r.value());
+        markPlaylistsDirty();
+        return r.value();
+    }
+    return model_.playlistCount() > 0 ? model_.activeIndex() : 0;
+}
+
+void AppController::loadM3uToPlaylist(const fs::path& file)
+{
+    if (file.empty() || !io_) return;
+    const bool net = options_.allowNetworkPaths || settings_.library.allowNetworkPaths;
+    if (!ui::isPathAllowed(file, net) || (!net && ui::isNetworkRedirected(file))) {
+        postNotice(ui::tr(ui::Str::NtImportFail), {}, true);
+        return;
+    }
+    postInbox([this, file] {
+        if (io_) io_->importM3u(file, true);
+    });
+}
+
+void AppController::loadFileToPlaylist(const fs::path& file)
+{
+    if (file.empty()) return;
+    const bool net = options_.allowNetworkPaths || settings_.library.allowNetworkPaths;
+    if (!ui::isPathAllowed(file, net) || (!net && ui::isNetworkRedirected(file))) {
+        postNotice(ui::tr(ui::Str::NtNonVgm), {}, true);
+        return;
+    }
+    postInbox([this, file] {
+        const std::string name = file.stem().empty() ? safePlaylistName(file, "Track") : truncUtf8(u8(file.stem()), 100);
+        const std::size_t list = ensurePlaylist(name, true);
+        if (list >= model_.playlistCount()) return;
+        const std::size_t oldN = model_.playlist(list).entries.size();
+        if (oldN > 0) (void)model_.remove(list, 0, oldN);
+        playlist::Entry e;
+        e.path = file;
+        e.expandable = true;
+        const std::size_t n = addEntries(list, {std::move(e)}, false);
+        if (n > 0) {
+            (void)model_.setCursor(list, 0);
+            if (list == model_.activeIndex()) loadCursor(options_.autoplay);
+        }
+        markPlaylistsDirty();
+    });
+}
+
+void AppController::loadFolderToActivePlaylist(const fs::path& folder)
+{
+    if (folder.empty()) return;
+    const bool net = options_.allowNetworkPaths || settings_.library.allowNetworkPaths;
+    if (!ui::isPathAllowed(folder, net) || (!net && ui::isNetworkRedirected(folder))) {
+        postNotice(ui::tr(ui::Str::NtScanFailed), {}, true);
+        return;
+    }
+    postInbox([this, folder] {
+        if (settings_.library.folderClickMode != settings::FolderClickMode::SeparatePlaylists) {
+            addFolderNow(folder, {}, true, false, false, true);
+            return;
+        }
+        // Tryb "osobne playlisty": sprawdz bezposrednia zawartosc folderu (podfoldery, .m3u/.m3u8, .mo3, luzne pliki).
+        std::vector<fs::path> subdirs, m3us, mo3s, directTracks;
+        std::error_code ec;
+        for (fs::directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end;
+             !ec && it != end; it.increment(ec)) {
+            std::error_code tec;
+            if (it->is_symlink(tec)) continue;
+            const fs::path p = it->path();
+            if (it->is_directory(tec) && !tec) {
+                subdirs.push_back(p);
+            } else if (it->is_regular_file(tec) && !tec) {
+                const std::string ext = lowerExt(p);
+                if (ext == ".m3u" || ext == ".m3u8") m3us.push_back(p);
+                else if (ext == ".mo3") mo3s.push_back(p);
+                else if (isSupportedMusicFile(p)) directTracks.push_back(p);
+            }
+        }
+        auto sortPaths = [](std::vector<fs::path>& v) {
+            std::sort(v.begin(), v.end(), [](const fs::path& a, const fs::path& b) {
+                return ui::pathKey(a) < ui::pathKey(b);
+            });
+        };
+        sortPaths(subdirs);
+        sortPaths(m3us);
+        sortPaths(mo3s);
+        sortPaths(directTracks);
+
+        if (subdirs.empty() && m3us.empty() && mo3s.empty()) {
+            addFolderNow(folder, safePlaylistName(folder, "Folder"), true, true, true, true);
+            return;
+        }
+        bool activateFirst = true;
+        if (!directTracks.empty()) {
+            const std::size_t list = ensurePlaylist(safePlaylistName(folder, "Folder"), activateFirst);
+            activateFirst = false;
+            if (list < model_.playlistCount()) {
+                std::vector<playlist::Entry> entries;
+                entries.reserve(directTracks.size());
+                for (const auto& p : directTracks) {
+                    playlist::Entry e;
+                    e.path = p;
+                    e.expandable = true;
+                    entries.push_back(std::move(e));
+                }
+                deduplicateEntries(entries, nullptr);
+                if (!entries.empty()) {
+                    const std::size_t oldN = model_.playlist(list).entries.size();
+                    if (oldN > 0) (void)model_.remove(list, 0, oldN);
+                    const std::size_t n = addEntries(list, std::move(entries), false);
+                    if (n > 0) {
+                        (void)model_.setCursor(list, 0);
+                        if (list == model_.activeIndex()) loadCursor(options_.autoplay);
+                    }
+                }
+            }
+        }
+        for (const auto& sd : subdirs) {
+            addFolderNow(sd, safePlaylistName(sd, "Folder"), true, true, activateFirst, true);
+            activateFirst = false;
+        }
+        for (const auto& m3u : m3us) {
+            if (io_) io_->importM3u(m3u, true);
+        }
+        for (const auto& mo3 : mo3s) {
+            const std::string name = mo3.stem().empty() ? safePlaylistName(mo3, "MO3") : truncUtf8(u8(mo3.stem()), 100);
+            const std::size_t list = ensurePlaylist(name, activateFirst);
+            activateFirst = false;
+            if (list < model_.playlistCount()) {
+                const std::size_t oldN = model_.playlist(list).entries.size();
+                if (oldN > 0) (void)model_.remove(list, 0, oldN);
+                playlist::Entry e;
+                e.path = mo3;
+                e.expandable = true;
+                const std::size_t n = addEntries(list, {std::move(e)}, true);
+                if (n > 0 && model_.playlist(list).cursor < 0) (void)model_.setCursor(list, 0);
+            }
+        }
+    });
+}
+
+void AppController::addFolderNow(const fs::path& folder, const std::string& listName, bool replace,
+                                 bool createOrSelect, bool activate, bool recursive)
+{
+    library::ScanOptions opts;
+    opts.recursive = recursive;
+    auto r = library::ScanJob::start(folder, opts);
     if (!r.ok()) {
         postNotice(ui::tr(ui::Str::NtScanFailed), {r.error().message}, true);
         return;
@@ -517,6 +702,9 @@ void AppController::addFolderNow(const fs::path& folder, const std::string& list
     ScanEntry se;
     se.job = std::move(r.value());
     se.root = folder;
+    se.replace = replace;
+    se.createOrSelect = createOrSelect;
+    se.activate = activate;
     if (!listName.empty()) se.listName = listName;
     else if (model_.playlistCount() > 0) se.listName = model_.playlist(model_.activeIndex()).name;
     scans_.push_back(std::move(se));
@@ -528,6 +716,9 @@ void AppController::processScans()
         if (!scans_[i].job->done()) { ++i; continue; }
         auto res = scans_[i].job->takeResult();
         const std::string listName = scans_[i].listName;
+        const bool replace = scans_[i].replace;
+        const bool createOrSelect = scans_[i].createOrSelect;
+        const bool activate = scans_[i].activate;
         scans_.erase(scans_.begin() + static_cast<std::ptrdiff_t>(i));
         if (!res) continue;
         if (res->cancelled) { postNotice(ui::tr(ui::Str::NtScanCancelled)); continue; }
@@ -539,8 +730,28 @@ void AppController::processScans()
             e.expandable = true;
             entries.push_back(std::move(e));
         }
-        const std::size_t list = findList(listName).value_or(model_.activeIndex());
-        const std::size_t n = addEntries(list, std::move(entries), true);
+        std::size_t list = findList(listName).value_or(model_.activeIndex());
+        std::size_t n = 0;
+        if (createOrSelect && !entries.empty()) {
+            list = ensurePlaylist(listName, activate);
+        }
+        if (list < model_.playlistCount()) {
+            if (replace) {
+                deduplicateEntries(entries, nullptr);
+                if (!entries.empty()) {
+                    const std::size_t oldN = model_.playlist(list).entries.size();
+                    if (oldN > 0) (void)model_.remove(list, 0, oldN);
+                    n = addEntries(list, std::move(entries), false);
+                    if (n > 0) {
+                        (void)model_.setCursor(list, 0);
+                        if (list == model_.activeIndex()) loadCursor(options_.autoplay);
+                    }
+                }
+            } else {
+                deduplicateEntries(entries, &model_.playlist(list));
+                n = addEntries(list, std::move(entries), true);
+            }
+        }
         std::vector<std::string> details;
         if (res->truncatedByMaxFiles || res->truncatedByMaxDepth) details.push_back(ui::tr(ui::Str::NtScanTruncated));
         for (const Warning& w : res->warnings) {
@@ -560,14 +771,30 @@ void AppController::importM3uDone(ImportDone& d)
     }
     playlist::M3uImportResult& imp = d.result->value();
     std::string base = d.file.stem().empty() ? std::string("M3U") : truncUtf8(u8(d.file.stem()), 100);
-    std::optional<std::size_t> idx;
-    for (int k = 1; k < 100 && !idx; ++k) {
-        auto r = model_.addPlaylist(k == 1 ? base : base + " (" + std::to_string(k) + ")");
-        if (r.ok()) idx = r.value();
+    std::size_t idx = 0;
+    std::size_t added = 0;
+    if (d.separatePlaylist) {
+        deduplicateEntries(imp.entries, nullptr);
+        idx = ensurePlaylist(base, true);
+        if (idx < model_.playlistCount() && !imp.entries.empty()) {
+            const std::size_t oldN = model_.playlist(idx).entries.size();
+            if (oldN > 0) (void)model_.remove(idx, 0, oldN);
+            added = addEntries(idx, std::move(imp.entries), false);
+            if (added > 0) {
+                (void)model_.setCursor(idx, 0);
+                if (idx == model_.activeIndex()) loadCursor(options_.autoplay);
+            }
+        }
+    } else {
+        if (model_.playlistCount() == 0) {
+            auto r = model_.addPlaylist(base);
+            if (!r.ok()) { postNotice(ui::tr(ui::Str::NtImportFail), {}, true); return; }
+            (void)model_.setActive(r.value());
+        }
+        idx = model_.activeIndex();
+        deduplicateEntries(imp.entries, &model_.playlist(idx));
+        added = addEntries(idx, std::move(imp.entries), false);
     }
-    if (!idx) { postNotice(ui::tr(ui::Str::NtImportFail), {}, true); return; }
-    (void)model_.setActive(*idx);
-    const std::size_t added = addEntries(*idx, std::move(imp.entries), false);
     std::vector<std::string> details;
     for (const Warning& w : imp.warnings) {
         if (details.size() >= kMaxDetails) break;

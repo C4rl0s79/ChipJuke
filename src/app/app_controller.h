@@ -147,6 +147,9 @@ public:
     void dismissNotice() override;
     void refreshAudioDevices() override;   // [E3] lista urzadzen odtwarzania (blokuje do ~100 ms)
     void addPaths(std::vector<std::filesystem::path> paths) override { submitPaths(std::move(paths)); }   // [E4]
+    void loadFolderToActivePlaylist(const std::filesystem::path& folder) override;
+    void loadM3uToPlaylist(const std::filesystem::path& file) override;
+    void loadFileToPlaylist(const std::filesystem::path& file) override;
     void importM3uFile(const std::filesystem::path& file) override { submitImportM3u(file); }
     void exportM3uFile(const std::filesystem::path& file) override { submitExportM3u(file); }
 
@@ -169,6 +172,9 @@ private:
         std::unique_ptr<library::ScanJob> job;
         std::filesystem::path root;
         std::string listName;   // playlista docelowa (po nazwie: indeksy moga sie zmienic)
+        bool replace = false;   // true: zastap zawartosc playlisty docelowej (panel folderow)
+        bool createOrSelect = false;   // true: utworz/wybierz playliste o nazwie listName
+        bool activate = false;         // true: przelacz aktywna playliste po zakonczeniu skanu
     };
     struct Restore {
         std::filesystem::path path;
@@ -223,11 +229,13 @@ private:
     std::size_t addEntries(std::size_t list, std::vector<playlist::Entry> entries, bool playIfIdle,
                            std::size_t* firstIndex = nullptr);
     std::optional<std::size_t> findList(const std::string& name) const;
+    std::size_t ensurePlaylist(const std::string& name, bool activate);
     void addAndPlay(const std::filesystem::path& path);
     void addPathsNow(const std::vector<std::filesystem::path>& paths);   // zleca rozpoznanie plik/katalog workerowi
     // po rozpoznaniu (watek UI, bez dysku); `listName` = playlista docelowa z chwili zlecenia (pusta = aktywna)
     void addClassifiedNow(const std::vector<ClassifiedPath>& paths, const std::string& listName = {});
-    void addFolderNow(const std::filesystem::path& folder, const std::string& listName = {});
+    void addFolderNow(const std::filesystem::path& folder, const std::string& listName = {}, bool replace = false,
+                      bool createOrSelect = false, bool activate = false, bool recursive = true);
     void importM3uDone(ImportDone& d);
     void queueMetaFor(const std::vector<playlist::Entry>& entries);
     bool nothingLoaded() const;

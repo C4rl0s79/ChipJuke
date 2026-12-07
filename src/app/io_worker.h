@@ -37,6 +37,7 @@ struct MetaResult {
 struct ImportDone {
     std::filesystem::path file;
     bool tooBig = false;
+    bool separatePlaylist = false;
     std::optional<Result<playlist::M3uImportResult>> result;   // brak przy tooBig
 };
 
@@ -89,7 +90,7 @@ public:
     void savePlaylists(playlist::PlaylistModel m);
     void queueMeta(std::vector<std::filesystem::path> paths);
     void queueMetaDownload(std::filesystem::path path);   // "pobierz mimo to" (plik w chmurze)
-    void importM3u(std::filesystem::path file);
+    void importM3u(std::filesystem::path file, bool separatePlaylist = false);
     // Zapis M3U pod nazwa `file`. Domyslnie (overwrite=false, wbudowana przegladarka): gdy zajeta - "nazwa (2).m3u8"...
     // (limit 999), nigdy nie nadpisuje istniejacego pliku. overwrite=true (systemowe okno zapisu, gdzie uzytkownik potwierdzil
     // zastapienie): atomowa zamiana pliku. Faktyczna nazwa wraca w ExportDone::written.
@@ -116,7 +117,11 @@ private:
     bool loadPlaylists_ = false;
     std::optional<settings::Settings> pendingSettings_;
     std::optional<playlist::PlaylistModel> pendingPlaylists_;
-    std::deque<std::filesystem::path> importQueue_;
+    struct ImportJob {
+        std::filesystem::path file;
+        bool separatePlaylist = false;
+    };
+    std::deque<ImportJob> importQueue_;
     struct ExportJob {
         std::filesystem::path file;
         std::string text;

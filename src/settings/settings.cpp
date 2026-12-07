@@ -240,6 +240,19 @@ Result<Settings> fromJson(std::string_view text, std::vector<Warning>* warnings,
                     }
                 }
             }
+            std::string qf;
+            if (getString(c, *lib, "quickFoldersRoot", qf)) {
+                if (qf.empty() || (!fsutil::isUnsafeStoredPath(qf, allowNetworkPaths) && isAbsoluteStoredPath(qf)))
+                    s.library.quickFoldersRoot = std::move(qf);
+                else
+                    c.warn("library.quickFoldersRoot rejected (relative, URL, network or device path)");
+            }
+            std::string fcm;
+            if (getString(c, *lib, "folderClickMode", fcm)) {
+                if (fcm == "separate") s.library.folderClickMode = FolderClickMode::SeparatePlaylists;
+                else if (fcm == "replace") s.library.folderClickMode = FolderClickMode::ReplaceActive;
+                else c.warn("unknown library.folderClickMode, using replace");
+            }
         }
         // [E3-sec] UNC w session.trackPath honorowane TYLKO przez parametr (flaga lub efektywna wartosc z aplikacji);
         // library.allowNetworkPaths z tego samego pliku nie moze sam odblokowac sciezki.
@@ -304,9 +317,20 @@ Result<Settings> fromJson(std::string_view text, std::vector<Warning>* warnings,
             getEnumByName(c, *ui, "scopeBar", kScopeBars, s.ui.scopeBar);
             getEnumByName(c, *ui, "layout", kUiLayouts, s.ui.layout);
             (void)getBool(c, *ui, "showButtonHints", s.ui.showButtonHints);
+            if (getFloat(c, *ui, "fontScaleTransport", f)) s.ui.fontScaleTransport = f;
+            if (getFloat(c, *ui, "fontScalePlaylist", f)) s.ui.fontScalePlaylist = f;
+            if (getFloat(c, *ui, "fontScaleTracker", f)) s.ui.fontScaleTracker = f;
+            if (getFloat(c, *ui, "fontScaleInfo", f)) s.ui.fontScaleInfo = f;
             if (getUint(c, *ui, "rowTicks", u)) s.ui.rowTicks = static_cast<std::uint32_t>((std::min<std::uint64_t>)(u, 1u << 24));
         }
         s.ui.fontScale = clampWarn<float>(c, "ui.fontScale", s.ui.fontScale, 0.5f, 3.0f);
+        auto clampPanelFont = [&](const char* nm, float& v) {
+            if (v != 0.0f) v = clampWarn<float>(c, nm, v, 0.5f, 2.0f);
+        };
+        clampPanelFont("ui.fontScaleTransport", s.ui.fontScaleTransport);
+        clampPanelFont("ui.fontScalePlaylist", s.ui.fontScalePlaylist);
+        clampPanelFont("ui.fontScaleTracker", s.ui.fontScaleTracker);
+        clampPanelFont("ui.fontScaleInfo", s.ui.fontScaleInfo);
         s.ui.rowTicks = clampWarn<std::uint32_t>(c, "ui.rowTicks", s.ui.rowTicks, 64, 44100);
 
         if (const json* in = getObject(c, root, "input")) {
@@ -385,6 +409,10 @@ std::string toJson(const Settings& s)
                   {"scopeBar", enumName(kScopeBars, s.ui.scopeBar)},
                   {"layout", enumName(kUiLayouts, s.ui.layout)},
                   {"showButtonHints", s.ui.showButtonHints},
+                  {"fontScaleTransport", round3(s.ui.fontScaleTransport)},
+                  {"fontScalePlaylist", round3(s.ui.fontScalePlaylist)},
+                  {"fontScaleTracker", round3(s.ui.fontScaleTracker)},
+                  {"fontScaleInfo", round3(s.ui.fontScaleInfo)},
                   {"rowTicks", s.ui.rowTicks}};
 
     json binds = json::array();
@@ -397,7 +425,10 @@ std::string toJson(const Settings& s)
     root["input"] = {{"bindings", std::move(binds)}, {"repeatDelayMs", s.input.repeatDelayMs}, {"repeatRateMs", s.input.repeatRateMs}};
     json recent = json::array();
     for (const std::string& r : s.library.recentFolders) recent.push_back(r);
-    root["library"] = {{"allowNetworkPaths", s.library.allowNetworkPaths}, {"recentFolders", std::move(recent)}};
+    root["library"] = {{"allowNetworkPaths", s.library.allowNetworkPaths},
+                       {"recentFolders", std::move(recent)},
+                       {"quickFoldersRoot", s.library.quickFoldersRoot},
+                       {"folderClickMode", s.library.folderClickMode == FolderClickMode::SeparatePlaylists ? "separate" : "replace"}};
     json sess = {{"trackPath", s.session.trackPath}, {"positionMs", s.session.positionMs}};
     if (s.session.trackSubtrack != 0) sess["trackSubtrack"] = s.session.trackSubtrack;
     root["session"] = std::move(sess);

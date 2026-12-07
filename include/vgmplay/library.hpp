@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "vgmplay/core.hpp"
+#include "vgmplay/format.hpp"
 
 namespace vgmplay::library {
 
@@ -30,11 +31,7 @@ struct ScanOptions {
     std::uint32_t maxDepth = 32;          // 0 = tylko root
     std::uint32_t maxFiles = 100000;      // limit wynikow
     // Rozszerzenia (male litery, z kropka); porownanie bez rozrozniania wielkosci.
-    std::vector<std::string> extensions{
-        ".vgm", ".vgz", ".vgm.gz",
-        ".nsf", ".nsfe", ".spc", ".gbs", ".hes", ".ay", ".kss", ".sap",
-        ".nsf.gz", ".nsfe.gz", ".spc.gz", ".gbs.gz", ".hes.gz", ".ay.gz", ".kss.gz", ".sap.gz"
-    };
+    std::vector<std::string> extensions = format::supportedExtensions();
 };
 
 struct FoundFile {

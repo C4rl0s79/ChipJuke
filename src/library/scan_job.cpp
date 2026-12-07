@@ -124,7 +124,9 @@ struct ScanJob::Impl {
             stack.pop_back();
 
             WIN32_FIND_DATAW fd{};
-            HANDLE h = ::FindFirstFileExW((toExtended(dir.path) + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch,
+            const std::wstring extDir = toExtended(dir.path);
+            const std::wstring pattern = extDir + (!extDir.empty() && extDir.back() == L'\\' ? L"*" : L"\\*");
+            HANDLE h = ::FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch,
                                           nullptr, FIND_FIRST_EX_LARGE_FETCH);
             if (h == INVALID_HANDLE_VALUE) {
                 const DWORD e = ::GetLastError();

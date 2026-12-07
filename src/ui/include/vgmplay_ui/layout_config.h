@@ -16,8 +16,8 @@ struct CompactLayoutConfig {
     static constexpr float INFO_WIDTH_SCALE = 1.5f;
     // Maksymalny udzial szerokosci okna Info w dolnym pasie (ochrona przed zgnieceniem oscyloskopu master).
     static constexpr float INFO_MAX_WIDTH_SHARE = 0.55f;
-    // Czesc gornego pasa przeznaczona na zintegrowana Playliste obok panelu Transport.
-    static constexpr float TOP_BAR_PLAYLIST_SHARE = 0.52f;
+    // Czesc gornego pasa przeznaczona na zintegrowana Playliste + panel folderow obok panelu Transport.
+    static constexpr float TOP_BAR_PLAYLIST_SHARE = 0.58f;
     // Uklad oscyloskopow kanalow: 2 rzedy (1,3,5... nad 2,4,6...), 1 oscyloskop = 2 kolumny nut.
     static constexpr int SCOPE_ROWS = 2;
     static constexpr int CHANNELS_PER_SCOPE = 2;
@@ -43,18 +43,21 @@ struct CompactWindowGeometry {
 
 // Wylicza prostokaty wszystkich paneli w ukladzie Compact (proporcjonalnie do W, H i bazowego lh).
 [[nodiscard]] inline CompactWindowGeometry computeCompactGeometry(float W, float H, float lh, float gap,
-                                                                  float statusH, float hintSpace) noexcept
+                                                                  float statusH, float hintSpace,
+                                                                  float playlistFontScale = 0.0f) noexcept
 {
     CompactWindowGeometry g{};
     const float compactLh = lh * CompactLayoutConfig::FONT_SCALE;
+    const float plLh = playlistFontScale > 0.0f ? (lh * playlistFontScale) : compactLh;
 
-    // Gorny pas: Transport po lewej, Playlista po prawej (ta sama linia pozioma i wysokosc).
-    // Wysokosc miesci pasek tytulu + do 3 wierszy przyciskow playlisty (bez obcinania przy zawijaniu).
-    const float topBarH = std::clamp(std::max(lh * 4.6f, compactLh * 6.8f), lh * 4.2f, H * 0.26f);
+    // Gorny pas: Transport po lewej, Playlista + Foldery (1/3 : 2/3) po prawej.
+    // Gwarantujemy miejsce na pasek tytulu + co najmniej 8 pelnych linii tekstu w playliscie.
+    const float minFor8Lines = (plLh + 4.0f) + 8.5f * (plLh + 2.0f) + 8.0f;
+    const float topBarH = std::clamp(std::max(lh * 9.5f, minFor8Lines), lh * 8.5f, H * 0.38f);
     const float innerW = std::max(1.0f, W - 3.0f * gap);
-    const float minTransportW = std::min(innerW * 0.65f, lh * 24.0f);
+    const float minTransportW = std::min(innerW * 0.52f, lh * 26.0f);
     const float transportW = std::clamp(innerW * (1.0f - CompactLayoutConfig::TOP_BAR_PLAYLIST_SHARE),
-                                        minTransportW, innerW * 0.65f);
+                                        minTransportW, innerW * 0.55f);
     const float playlistW = std::max(1.0f, innerW - transportW);
     g.transport = {gap, gap, transportW, topBarH};
     g.playlist = {gap + transportW + gap, gap, playlistW, topBarH};
