@@ -314,11 +314,11 @@ TEST_SUITE("ui/playlist_panel")
         io.MousePos = ImVec2(60.0f, 160.0f);
         f.run(); // ustawienie hover na oknie ##playlist
 
-        io.MouseWheel = -2.0f; // przewiniecie w dol o 6 wierszy
+        io.MouseWheel = -2.0f; // przewiniecie w dol o 2 wiersze (1 wiersz na skok rolki)
         f.run();
         io.MouseWheel = 0.0f;
         const int scrolled = f.screen.playlistScroll();
-        CHECK(scrolled == 6);
+        CHECK(scrolled == 2);
 
         // Kolejne klatki bez ruchu kolka NIE moga cofnac plScroll_ z powrotem do plSel_ == 0
         f.run();

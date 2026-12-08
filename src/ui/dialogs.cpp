@@ -22,7 +22,26 @@ using namespace detail;
 
 namespace {
 
-constexpr int kSettingsRows = 18;   // 0..15 jak wyzej, 16 folder root, 17 tryb klikniecia folderu
+constexpr int kSettingsRows = 20;   // 0..17 jak wyzej, 18 rdzen YM2151, 19 cieply filtr analogowy
+constexpr std::uint32_t kFccNuked = 0x4E554B45u; // 'NUKE'
+
+bool isYm2151Nuked(const std::vector<CoreChoice>& cores)
+{
+    for (const CoreChoice& c : cores)
+        if (c.type == ChipType::YM2151 && c.instance == 0) return c.coreId == kFccNuked;
+    return false;
+}
+
+void setYm2151Nuked(std::vector<CoreChoice>& cores, bool nuked)
+{
+    cores.erase(std::remove_if(cores.begin(), cores.end(),
+                               [](const CoreChoice& c) { return c.type == ChipType::YM2151; }),
+                cores.end());
+    if (nuked) {
+        cores.push_back(CoreChoice{ChipType::YM2151, 0, kFccNuked});
+        cores.push_back(CoreChoice{ChipType::YM2151, 1, kFccNuked});
+    }
+}
 
 float stepPanelFontScale(float cur, int dir)
 {
@@ -150,6 +169,12 @@ void PlayerScreen::changeSetting(int row, int dir, const PlayerView& view, Playe
         s.library.folderClickMode = s.library.folderClickMode == settings::FolderClickMode::ReplaceActive
                                         ? settings::FolderClickMode::SeparatePlaylists
                                         : settings::FolderClickMode::ReplaceActive;
+        break;
+    case 18:
+        setYm2151Nuked(s.playback.cores, !isYm2151Nuked(s.playback.cores));
+        break;
+    case 19:
+        s.playback.warmFilter = !s.playback.warmFilter;
         break;
     default: return;
     }
@@ -316,6 +341,8 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
                            ? Str::SetFolderModeSeparate
                            : Str::SetFolderModeReplace),
                     true});
+    rows.push_back({Str::SetYm2151Core, isYm2151Nuked(s.playback.cores) ? "Nuked OPM" : "MAME", true});
+    rows.push_back({Str::SetWarmFilter, tr(s.playback.warmFilter ? Str::SetOn : Str::SetOff), true});
 
     float ry = y0 + bar + lh * 0.6f;
     for (int i = 0; i < kSettingsRows; ++i) {

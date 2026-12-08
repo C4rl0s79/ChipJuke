@@ -77,7 +77,63 @@ struct Engine::Impl {
     Impl(const EngineConfig& c, PcmRing& p) : cfg(c), pcm(p), scopeBlock(std::make_unique<ScopeBlock>())
     {
         cfg.decoder.maxBlockFrames = std::clamp<std::uint32_t>(cfg.decoder.maxBlockFrames, 64, kMaxBlockFrames);
+        warmFilter.configure(cfg.decoder.sampleRate);
     }
+
+    // Cieply filtr analogowy (wyjsciowy): low-shelf +4 dB ponizej 180 Hz + 1-rzedowy RC low-pass ~7.5 kHz.
+    struct WarmAnalogFilter {
+        bool enabled = false;
+        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+        float lpAlpha = 1.0f;
+        float x1[2] = {}, x2[2] = {}, y1[2] = {}, y2[2] = {};
+        float lp[2] = {};
+
+        void reset() noexcept
+        {
+            for (int c = 0; c < 2; ++c) x1[c] = x2[c] = y1[c] = y2[c] = lp[c] = 0.0f;
+        }
+        void configure(std::uint32_t sampleRate) noexcept
+        {
+            const double sr = sampleRate > 0 ? static_cast<double>(sampleRate) : 48000.0;
+            constexpr double kPi = 3.14159265358979323846;
+            // RBJ low-shelf: fc = 180 Hz, +4.0 dB, S = 0.707
+            const double A = std::pow(10.0, 4.0 / 40.0);
+            const double w0 = 2.0 * kPi * 180.0 / sr;
+            const double cosw = std::cos(w0);
+            const double sinw = std::sin(w0);
+            const double alpha = sinw * 0.5 * std::sqrt(2.0);
+            const double twoSqrtAAlpha = 2.0 * std::sqrt(A) * alpha;
+            const double ra0 = 1.0 / ((A + 1.0) + (A - 1.0) * cosw + twoSqrtAAlpha);
+            b0 = static_cast<float>(A * ((A + 1.0) - (A - 1.0) * cosw + twoSqrtAAlpha) * ra0);
+            b1 = static_cast<float>(2.0 * A * ((A - 1.0) - (A + 1.0) * cosw) * ra0);
+            b2 = static_cast<float>(A * ((A + 1.0) - (A - 1.0) * cosw - twoSqrtAAlpha) * ra0);
+            a1 = static_cast<float>(-2.0 * ((A - 1.0) + (A + 1.0) * cosw) * ra0);
+            a2 = static_cast<float>(((A + 1.0) + (A - 1.0) * cosw - twoSqrtAAlpha) * ra0);
+            // 1-rzedowy RC low-pass ~7.5 kHz
+            lpAlpha = static_cast<float>(1.0 - std::exp(-2.0 * kPi * 7500.0 / sr));
+            reset();
+        }
+        void process(float* interleaved, std::uint32_t frames, ScopeBlock* sb) noexcept
+        {
+            if (!enabled) return;
+            constexpr float kTrim = 0.85f; // zapas na podbicie basu bez przesteru
+            for (std::uint32_t i = 0; i < frames; ++i) {
+                for (int c = 0; c < 2; ++c) {
+                    const float x = interleaved[2 * i + c] * kTrim;
+                    const float s = b0 * x + b1 * x1[c] + b2 * x2[c] - a1 * y1[c] - a2 * y2[c];
+                    x2[c] = x1[c]; x1[c] = x;
+                    y2[c] = y1[c]; y1[c] = s;
+                    lp[c] += lpAlpha * (s - lp[c]);
+                    const float out = std::clamp(lp[c], -1.0f, 1.0f);
+                    interleaved[2 * i + c] = out;
+                }
+                if (sb) {
+                    sb->masterL[i] = interleaved[2 * i];
+                    sb->masterR[i] = interleaved[2 * i + 1];
+                }
+            }
+        }
+    } warmFilter;
 
     EngineConfig cfg;
     PcmRing& pcm;
@@ -129,6 +185,7 @@ struct Engine::Impl {
         tr.epoch.store(epoch, std::memory_order_release);
         tr.audibleFrame.store(startPos, std::memory_order_relaxed);   // pozycja do czasu pierwszego bloku
         pcm.beginEpoch(epoch);
+        warmFilter.reset();
         fadeInTotal = fadeInLeft = std::max<std::uint32_t>(1, cfg.decoder.sampleRate * kFadeMs / 1000);
     }
 
@@ -456,8 +513,9 @@ struct Engine::Impl {
 
         const std::uint32_t n = rr.frames;
         if (n > 0) {
-            // Mikro-fade (wejscie po Load/Seek/Play) lub zanik (przed pauza).
             float* s = blk.samples;
+            warmFilter.process(s, n, sb);
+            // Mikro-fade (wejscie po Load/Seek/Play) lub zanik (przed pauza).
             if (fadeOut) {
                 for (std::uint32_t i = 0; i < n; ++i) {
                     const float g = 1.0f - static_cast<float>(i + 1) / static_cast<float>(n);
@@ -545,6 +603,12 @@ struct Engine::Impl {
                 if (cfg.decoder.nonLoopEnd != v.value) { cfg.decoder.nonLoopEnd = v.value; reconfigure(); }
             },
             [&](cmd::SetChannelScopes& v) { onSetChannelScopes(v.enabled); },
+            [&](cmd::SetCores& v) {
+                if (cfg.decoder.cores != v.cores) { cfg.decoder.cores = std::move(v.cores); reconfigure(); }
+            },
+            [&](cmd::SetWarmFilter& v) {
+                if (warmFilter.enabled != v.enabled) { warmFilter.enabled = v.enabled; warmFilter.reset(); }
+            },
         }, c);
     }
 

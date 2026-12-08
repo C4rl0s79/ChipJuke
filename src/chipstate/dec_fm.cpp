@@ -465,7 +465,10 @@ private:
 // --- YM2151 (OPM) -----------------------------------------------------------------------------
 class Opm final : public ChipDecoder, private FmVoiceOps {
 public:
-    Opm(Host& h, std::size_t first, std::uint32_t clock) : ChipDecoder(h, first), FmVoiceOps(h), clock_(clock) {}
+    Opm(Host& h, std::size_t first, std::uint32_t clock) : ChipDecoder(h, first), FmVoiceOps(h), clock_(clock)
+    {
+        pitchDue_.fill(kNever);
+    }
 
     void write(std::uint8_t /*port*/, std::uint8_t reg, std::uint8_t val) override
     {
@@ -476,6 +479,7 @@ public:
             const bool wasOn = c.keyMask != 0;
             const std::uint8_t oldMask = c.keyMask;
             c.keyMask = mask;
+            pitchDue_[ch] = kNever;
             if (mask && !wasOn) keyOn(ch, c, midiOf(ch), false, base_ + ch);
             else if (!mask && wasOn) keyOff(c, base_ + ch);
             else if (mask & ~oldMask) retrigger(c, midiOf(ch), base_ + ch);
@@ -484,17 +488,62 @@ public:
         if (reg < 0x20) return;
         const std::size_t ch = reg & 7u;
         FmChan& c = chan_[ch];
-        if (reg < 0x28) { c.fbAlg = val & 0x3F; refresh(c, midiOf(ch), base_ + ch); return; }
-        if (reg < 0x30) { kc_[ch] = val; refresh(c, midiOf(ch), base_ + ch); return; }
-        if (reg < 0x38) { kf_[ch] = val >> 2; refresh(c, midiOf(ch), base_ + ch); return; }
+        if (reg < 0x28) { c.fbAlg = val & 0x3F; refreshVolumeOrFull(ch); return; }
+        if (reg < 0x30) {
+            kc_[ch] = val;
+            if (c.tr.on) pitchDue_[ch] = host_.now + kPitchSettleTicks;
+            return;
+        }
+        if (reg < 0x38) {
+            kf_[ch] = val >> 2;
+            if (c.tr.on) pitchDue_[ch] = host_.now + kPitchSettleTicks;
+            return;
+        }
         if (reg < 0x40) return;   // PMS/AMS
         const unsigned group = (static_cast<unsigned>(reg) - 0x40) >> 5;   // 0..5: DT1/MUL, TL, KS/AR, AMS/D1R, DT2/D2R, D1L/RR
         const unsigned slot = (reg >> 3) & 3u;
         c.op[kSlotToOp[slot]][group] = val;
-        if (group == 1) refresh(c, midiOf(ch), base_ + ch);
+        if (group == 1) refreshVolumeOrFull(ch);
+    }
+
+    [[nodiscard]] std::uint64_t deadline() const override
+    {
+        std::uint64_t d = kNever;
+        for (std::uint64_t t : pitchDue_) d = std::min(d, t);
+        return d;
+    }
+
+    void onDeadline(std::uint64_t when) override
+    {
+        for (std::size_t ch = 0; ch < 8; ++ch) {
+            if (pitchDue_[ch] <= when) {
+                pitchDue_[ch] = kNever;
+                refresh(chan_[ch], midiOf(ch), base_ + ch);
+            }
+        }
     }
 
 private:
+    // KC (0x28+) i KF (0x30+) to dwa osobne rejestry bez zatrzasku; sterowniki zapisuja je z odstepem 0..1 ticku
+    // (busy-wait ukladu). Krotkie okno stabilizacji (~0.09 ms) skleja pare KC+KF, zeby wibrato przechodzace przez
+    // granice poltonu nie generowalo falszywych nut posrednich.
+    static constexpr std::uint64_t kPitchSettleTicks = 4;
+
+    void refreshVolumeOrFull(std::size_t ch)
+    {
+        FmChan& c = chan_[ch];
+        if (!c.tr.on) return;
+        if (pitchDue_[ch] != kNever) {
+            const std::uint8_t vol = c.volume();
+            if (vol != c.tr.vol) {
+                c.tr.vol = vol;
+                fhost_.rec.volume(base_ + ch, vol);
+            }
+        } else {
+            refresh(c, midiOf(ch), base_ + ch);
+        }
+    }
+
     // KC: bity 4..6 = oktawa, 0..3 = kod nuty (0,1,2,4,5,6,8,9,10,12,13,14 = C#,D,D#,E,F,F#,G,G#,A,A#,B,C
     // nastepnej oktawy); KF: 1/64 polotonu. A4 (440 Hz) = KC 0x4A przy zegarze 3579545 Hz; inny zegar
     // przesuwa wysokosc o 12*log2(clock/3579545).
@@ -511,6 +560,7 @@ private:
     std::array<FmChan, 8> chan_{};
     std::uint8_t kc_[8] = {};
     std::uint8_t kf_[8] = {};
+    std::array<std::uint64_t, 8> pitchDue_{};
 };
 
 } // namespace

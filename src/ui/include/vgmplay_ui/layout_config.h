@@ -12,10 +12,10 @@ struct CompactLayoutConfig {
     static constexpr float FONT_SCALE = 0.67f;
     // Zmniejszenie wysokosci dolnego oscyloskopu master (os V) o 50%.
     static constexpr float SCOPE_HEIGHT_SCALE = 0.5f;
-    // Zwiekszenie szerokosci okna Info o 50% wzgledem klasycznego lewego panelu.
-    static constexpr float INFO_WIDTH_SCALE = 1.5f;
+    // Zwiekszenie szerokosci okna Info (wzgledem klasycznego lewego panelu), zeby zmiescic 3 kolumny tekstu.
+    static constexpr float INFO_WIDTH_SCALE = 2.15f;
     // Maksymalny udzial szerokosci okna Info w dolnym pasie (ochrona przed zgnieceniem oscyloskopu master).
-    static constexpr float INFO_MAX_WIDTH_SHARE = 0.55f;
+    static constexpr float INFO_MAX_WIDTH_SHARE = 0.58f;
     // Czesc gornego pasa przeznaczona na zintegrowana Playliste + panel folderow obok panelu Transport.
     static constexpr float TOP_BAR_PLAYLIST_SHARE = 0.58f;
     // Uklad oscyloskopow kanalow: 2 rzedy (1,3,5... nad 2,4,6...), 1 oscyloskop = 2 kolumny nut.
@@ -48,12 +48,11 @@ struct CompactWindowGeometry {
 {
     CompactWindowGeometry g{};
     const float compactLh = lh * CompactLayoutConfig::FONT_SCALE;
-    const float plLh = playlistFontScale > 0.0f ? (lh * playlistFontScale) : compactLh;
+    (void)playlistFontScale; // zmiana rozmiaru czcionki zmienia ilosc miesczacego sie tekstu, nigdy rozmiar panelu
 
-    // Gorny pas: Transport po lewej, Playlista + Foldery (1/3 : 2/3) po prawej.
-    // Gwarantujemy miejsce na pasek tytulu + co najmniej 8 pelnych linii tekstu w playliscie.
-    const float minFor8Lines = (plLh + 4.0f) + 8.5f * (plLh + 2.0f) + 8.0f;
-    const float topBarH = std::clamp(std::max(lh * 9.5f, minFor8Lines), lh * 8.5f, H * 0.38f);
+    // Gorny pas: stala wysokosc niezalezna od skali czcionki (~23% wysokosci okna, min. na wygodny widok playlisty).
+    const float minForLines = (compactLh + 4.0f) + 12.5f * (compactLh + 2.0f) + 8.0f;
+    const float topBarH = std::clamp(std::max(H * 0.23f, minForLines), lh * 11.5f, H * 0.34f);
     const float innerW = std::max(1.0f, W - 3.0f * gap);
     const float minTransportW = std::min(innerW * 0.52f, lh * 26.0f);
     const float transportW = std::clamp(innerW * (1.0f - CompactLayoutConfig::TOP_BAR_PLAYLIST_SHARE),

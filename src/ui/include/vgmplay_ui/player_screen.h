@@ -33,6 +33,9 @@ struct FrameInfo {
 // Hidden: brak paska i VU kanalow, silnik nie liczy strumieni kanalow.
 enum class ScopeStrip { Small, Large, Hidden };
 
+// Tryb dolnego panelu analizy sygnalu master.
+enum class MasterScopeMode : std::uint8_t { Oscilloscope, VuMeter, Spectrum, SignalAnalyzer };
+
 class PlayerScreen {
 public:
     // Wolac miedzy ImGui::NewFrame() a ImGui::Render(). Zuzywa nav.events().
@@ -66,6 +69,8 @@ public:
     void setTagsJapanese(bool jp) { gd3Jp_ = jp; }
     ScopeStrip scopeStrip() const { return strip_; }
     void setScopeStrip(ScopeStrip s) { strip_ = s; }
+    MasterScopeMode masterScopeMode() const { return masterScopeMode_; }
+    void setMasterScopeMode(MasterScopeMode m) { masterScopeMode_ = m; }
     // Wiersz wzorca pod kursorem odtwarzania w ostatniej narysowanej klatce (testy); -1 = brak wzorca.
     long long currentRow() const { return currentRow_; }
     // Liczba kolumn widocznych w ostatniej klatce (testy) i pierwsza widoczna.
@@ -159,7 +164,7 @@ private:
     void drawChannelToolbar(NavInput& nav, const PlayerView& view, PlayerActions& actions, float x, float y,
                             float w, float h, bool focused);
     void updateMeters(const PlayerView& view, float dtSeconds);
-    void drawScope(const PlayerView& view, float x, float y, float w, float h);
+    void drawScope(const PlayerView& view, PlayerActions& actions, float x, float y, float w, float h);
     void drawStatus(const PlayerView& view, PlayerActions& actions, float x, float y, float w, float h);
     void drawDiagnostics(const PlayerView& view, const FrameInfo& info, float x, float y, float w);
 
@@ -198,6 +203,7 @@ private:
     long long plLastCursor_ = -2;
     std::size_t plLastList_ = static_cast<std::size_t>(-1);
     int plScroll_ = 0;
+    float plScrollTarget_ = 0.0f;
     float plScrollSmooth_ = 0.0f;
     bool plScrollInit_ = false;
     int plVisible_ = 1;
@@ -228,6 +234,15 @@ private:
     float colDragGrab_ = 0.0f;
     std::vector<float> scopeL_, scopeR_;
     ScopeStrip strip_ = ScopeStrip::Small;
+    MasterScopeMode masterScopeMode_ = MasterScopeMode::Oscilloscope;
+    static constexpr int kSpectrumBands = 32;
+    float specLevel_[kSpectrumBands] = {};
+    float specPeak_[kSpectrumBands] = {};
+    float specPeakAge_[kSpectrumBands] = {};
+    static constexpr int kMiniSpecBands = 24;
+    float miniSpecLevel_[kMiniSpecBands] = {};
+    float miniSpecPeak_[kMiniSpecBands] = {};
+    float miniSpecPeakAge_[kMiniSpecBands] = {};
     VuBank vu_;
     std::vector<float> vuTargets_, wave_;
     std::vector<ScopeAutoGain> autoGain_;      // per kanal; zerowane przy nowym utworze
@@ -248,6 +263,7 @@ private:
     bool quickDirInit_ = false;
     std::vector<QuickFolderItem> quickItems_;
     int quickScroll_ = 0;
+    float quickScrollTarget_ = 0.0f;
     float quickScrollSmooth_ = 0.0f;
 };
 

@@ -182,12 +182,158 @@ float effectivePanelFontScale(float overrideScale, bool compact, float compactDe
     return compact ? compactDefault : 1.0f;
 }
 
+constexpr int kFftSize = 512;
+
+void fftRadix2(float* re, float* im, int n)
+{
+    for (int i = 1, j = 0; i < n; ++i) {
+        int bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) {
+            std::swap(re[i], re[j]);
+            std::swap(im[i], im[j]);
+        }
+    }
+    constexpr float kTwoPi = 6.28318530717958647692f;
+    for (int len = 2; len <= n; len <<= 1) {
+        const float ang = -kTwoPi / static_cast<float>(len);
+        const float wLenRe = std::cos(ang);
+        const float wLenIm = std::sin(ang);
+        const int half = len >> 1;
+        for (int i = 0; i < n; i += len) {
+            float wRe = 1.0f, wIm = 0.0f;
+            for (int j = 0; j < half; ++j) {
+                const float uRe = re[i + j], uIm = im[i + j];
+                const float vRe = re[i + j + half] * wRe - im[i + j + half] * wIm;
+                const float vIm = re[i + j + half] * wIm + im[i + j + half] * wRe;
+                re[i + j] = uRe + vRe;
+                im[i + j] = uIm + vIm;
+                re[i + j + half] = uRe - vRe;
+                im[i + j + half] = uIm - vIm;
+                const float nextRe = wRe * wLenRe - wIm * wLenIm;
+                wIm = wRe * wLenIm + wIm * wLenRe;
+                wRe = nextRe;
+            }
+        }
+    }
+}
+
+void updateSpectrumBands(bool active, const std::vector<float>& scopeL, const std::vector<float>& scopeR,
+                         std::uint32_t sampleRate, float dt, int bands,
+                         float* level, float* peak, float* peakAge)
+{
+    float targets[64] = {};
+    if (active && scopeL.size() >= kFftSize && scopeR.size() >= kFftSize) {
+        float re[kFftSize], im[kFftSize];
+        constexpr float kTwoPi = 6.28318530717958647692f;
+        for (int i = 0; i < kFftSize; ++i) {
+            const float win = 0.5f * (1.0f - std::cos(kTwoPi * static_cast<float>(i) / static_cast<float>(kFftSize - 1)));
+            re[i] = 0.5f * (scopeL[static_cast<std::size_t>(i)] + scopeR[static_cast<std::size_t>(i)]) * win;
+            im[i] = 0.0f;
+        }
+        fftRadix2(re, im, kFftSize);
+        const float sr = sampleRate > 0 ? static_cast<float>(sampleRate) : 44100.0f;
+        const float fMin = 45.0f;
+        const float fMax = std::min(18000.0f, sr * 0.48f);
+        const float ratio = fMax / fMin;
+        const float norm = 2.0f / static_cast<float>(kFftSize);
+        for (int b = 0; b < bands; ++b) {
+            const float f0 = fMin * std::pow(ratio, static_cast<float>(b) / static_cast<float>(bands));
+            const float f1 = fMin * std::pow(ratio, static_cast<float>(b + 1) / static_cast<float>(bands));
+            int k0 = std::clamp(static_cast<int>(std::floor(f0 * kFftSize / sr)), 1, kFftSize / 2 - 1);
+            int k1 = std::clamp(static_cast<int>(std::ceil(f1 * kFftSize / sr)), k0, kFftSize / 2 - 1);
+            float mag = 0.0f;
+            for (int k = k0; k <= k1; ++k) {
+                const float m = std::sqrt(re[k] * re[k] + im[k] * im[k]) * norm;
+                if (m > mag) mag = m;
+            }
+            const float db = mag > 1e-6f ? (20.0f * std::log10(mag)) : -60.0f;
+            targets[b] = std::clamp((db + 60.0f) / 60.0f, 0.0f, 1.0f);
+        }
+    }
+    for (int b = 0; b < bands; ++b) {
+        if (targets[b] >= level[b]) level[b] = targets[b];
+        else level[b] = std::max(targets[b], level[b] - dt * 1.9f);
+        if (level[b] >= peak[b]) {
+            peak[b] = level[b];
+            peakAge[b] = 0.0f;
+        } else {
+            peakAge[b] += dt;
+            if (peakAge[b] > 0.35f) peak[b] = std::max(level[b], peak[b] - dt * 0.8f);
+        }
+    }
+}
+
+void drawVectorscope(ImDrawList* dl, ImVec2 a, ImVec2 b, bool have,
+                     const std::vector<float>& scopeL, const std::vector<float>& scopeR, float dpi)
+{
+    const Palette& p = palette();
+    const float w = b.x - a.x;
+    const float h = b.y - a.y;
+    if (w < 8.0f || h < 8.0f) return;
+    const float cx = a.x + w * 0.5f;
+    const float cy = a.y + h * 0.5f;
+    const float r = std::min(w, h) * 0.46f;
+
+    dl->AddRectFilled(a, b, col32(p.scopeCell));
+    dl->AddRect(a, b, col32(p.scopeGrid));
+    dl->AddLine(ImVec2(cx - r, cy), ImVec2(cx + r, cy), col32(p.scopeGrid));
+    dl->AddLine(ImVec2(cx, cy - r), ImVec2(cx, cy + r), col32(p.scopeGrid));
+    dl->AddLine(ImVec2(cx - r * 0.707f, cy - r * 0.707f), ImVec2(cx + r * 0.707f, cy + r * 0.707f),
+                col32(withAlpha(p.scopeGrid, 0.6f)));
+    dl->AddLine(ImVec2(cx + r * 0.707f, cy - r * 0.707f), ImVec2(cx - r * 0.707f, cy + r * 0.707f),
+                col32(withAlpha(p.scopeGrid, 0.6f)));
+
+    if (!have || scopeL.size() < 32 || scopeR.size() < 32) return;
+    const std::size_t n = std::min(scopeL.size(), scopeR.size());
+
+    // Auto-gain i wykrywanie sygnalu mono (np. OPL2/PSG/NES), zeby wykres byl zywy rowniez dla cichych/mono utworow.
+    float peak = 0.0f;
+    double midE = 0.0, sideE = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const float l = scopeL[i], rs = scopeR[i];
+        const float m = (l + rs) * 0.70710678f;
+        const float s = (rs - l) * 0.70710678f;
+        peak = std::max(peak, std::max(std::fabs(m), std::fabs(s)));
+        midE += static_cast<double>(m) * m;
+        sideE += static_cast<double>(s) * s;
+    }
+    if (peak < 1e-4f) return;
+    const float gain = std::clamp(0.86f / std::max(peak, 0.04f), 1.0f, 9.0f);
+    // Dla mono (brak roznicy L-R) mieszamy opozniona kopie sygnalu na osi X (portret fazowy Lissajous).
+    const float stereoRatio = static_cast<float>(std::sqrt(sideE / std::max(midE, 1e-12)));
+    const float monoBlend = std::clamp(1.0f - stereoRatio / 0.12f, 0.0f, 1.0f);
+
+    static std::vector<ImVec2> vpts;
+    constexpr std::size_t kDelay = 20;
+    const std::size_t usable = n - kDelay;
+    const std::size_t step = usable >= 512 ? 2u : 1u;
+    const std::size_t cnt = usable / step;
+    vpts.resize(cnt);
+    dl->PushClipRect(ImVec2(a.x + 1.0f, a.y + 1.0f), ImVec2(b.x - 1.0f, b.y - 1.0f), true);
+    for (std::size_t i = 0; i < cnt; ++i) {
+        const std::size_t idx = kDelay + i * step;
+        const float l = scopeL[idx];
+        const float rs = scopeR[idx];
+        const float mid = (l + rs) * 0.70710678f;
+        const float side = (rs - l) * 0.70710678f;
+        const float delayedMid = (scopeL[idx - kDelay] + scopeR[idx - kDelay]) * 0.70710678f;
+        const float sx = std::clamp((side * (1.0f - monoBlend) + delayedMid * monoBlend) * gain, -1.0f, 1.0f);
+        const float sy = std::clamp(mid * gain, -1.0f, 1.0f);
+        vpts[i] = ImVec2(cx + sx * r, cy - sy * r);
+    }
+    dl->AddPolyline(vpts.data(), static_cast<int>(cnt), col32(withAlpha(p.scopeLine, 0.28f)), ImDrawFlags_None, 3.0f * dpi);
+    dl->AddPolyline(vpts.data(), static_cast<int>(cnt), col32(p.scopeLine), ImDrawFlags_None, 1.3f * dpi);
+    dl->PopClipRect();
+}
+
 } // namespace
 
 bool PlayerScreen::wantsAnimation(const PlayerView& v) const
 {
-    const bool scrollAnim = std::fabs(plScrollSmooth_ - static_cast<float>(plScroll_)) > 0.005f ||
-                            std::fabs(quickScrollSmooth_ - static_cast<float>(quickScroll_)) > 0.005f;
+    const bool scrollAnim = std::fabs(plScrollSmooth_ - plScrollTarget_) > 0.005f ||
+                            std::fabs(quickScrollSmooth_ - quickScrollTarget_) > 0.005f;
     return v.transport.state == TransportState::Playing || v.transport.state == TransportState::Loading ||
            v.loading || v.scan.active || v.playlistsLoading || dragging_ || seekDrag_ || volumeDrag_ || seekHold_ > 0 || vu_.active() ||
            scrollAnim || (browser_.isOpen() && browser_.loading());
@@ -418,7 +564,7 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
         drawPlaylist(nav, view, actions, cg.playlist.x, cg.playlist.y, cg.playlist.w, cg.playlist.h);
         drawTracker(nav, view, actions, cg.tracker.x, cg.tracker.y, cg.tracker.w, cg.tracker.h);
         drawInfo(nav, view, actions, cg.info.x, cg.info.y, cg.info.w, cg.info.h);
-        drawScope(view, cg.scope.x, cg.scope.y, cg.scope.w, cg.scope.h);
+        drawScope(view, actions, cg.scope.x, cg.scope.y, cg.scope.w, cg.scope.h);
         drawStatus(view, actions, cg.status.x, cg.status.y, cg.status.w, cg.status.h);
         if (diag_) drawDiagnostics(view, info, cg.tracker.x + cg.tracker.w - std::min(cg.tracker.w, lh * 30.0f),
                                    cg.tracker.y, std::min(cg.tracker.w, lh * 30.0f));
@@ -427,7 +573,7 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
         drawPlaylist(nav, view, actions, gap, bodyY, leftW, playlistH);
         drawInfo(nav, view, actions, gap, bodyY + playlistH + gap, leftW, infoH);
         drawTracker(nav, view, actions, rightX, bodyY, rightW, trackerH);
-        drawScope(view, rightX, bodyY + trackerH + gap, rightW, scopeH);
+        drawScope(view, actions, rightX, bodyY + trackerH + gap, rightW, scopeH);
         drawStatus(view, actions, gap, H - statusH - gap - hintSpace, W - 2 * gap, statusH);
         if (diag_) drawDiagnostics(view, info, rightX + rightW - std::min(rightW, lh * 30.0f), bodyY,
                                    std::min(rightW, lh * 30.0f));
@@ -524,12 +670,30 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
 
     const float seekBarH = compact ? 8.0f * dpi : 3.0f * dpi;
     const float seekReserve = compact ? 18.0f * dpi : 12.0f * dpi;
-    const float titleRowH = compact ? lh * 1.65f : 0.0f;
-    const float ctrlTop = wp.y + bar + titleRowH;
-    const float bs = std::min(h - bar - titleRowH - seekReserve - 6.0f * dpi,
-                              lh * (compact ? 2.5f : 1.7f));
-    const float by = ctrlTop + std::max(2.0f * dpi, (h - bar - titleRowH - seekReserve - bs) * 0.5f);
-    float bx = wp.x + 8.0f * dpi;
+    const float py = wp.y + h - (compact ? 12.0f * dpi : 6.0f * dpi);
+    const float areaY0 = wp.y + bar + 4.0f * dpi;
+    const float areaY1 = py - 5.0f * dpi;
+    const float areaH = std::max(1.0f, areaY1 - areaY0);
+    const float bs = compact
+                         ? std::clamp(areaH * 0.21f, lh * 1.45f, lh * 2.15f)
+                         : std::min(h - bar - seekReserve - 6.0f * dpi, lh * 1.7f);
+    const float leftX0 = wp.x + 8.0f * dpi;
+    const float btnsTotalW = 6.0f * bs + 5.0f * 6.0f * dpi + 8.0f * dpi;
+    const float btnsRight = leftX0 + btnsTotalW; // prawa krawedz przycisku eject
+
+    const std::string title = view.loading ? sanitizeForDisplay(view.loadingName) : trackTitle(view, jp(view));
+    ImFont* font = ImGui::GetFont();
+    const float titleFontSize = ImGui::GetFontSize() * 1.18f;
+    float titleH = 0.0f;
+    if (compact) {
+        const float maxTitleH = std::min(titleFontSize * 2.25f, areaH * 0.28f);
+        const float measured = font->CalcTextSizeA(titleFontSize, FLT_MAX, std::max(lh * 6.0f, btnsTotalW), title.c_str()).y;
+        titleH = std::clamp(measured, titleFontSize, maxTitleH);
+    }
+    const float by = compact
+                         ? (areaY0 + titleH + 4.0f * dpi)
+                         : (wp.y + bar + std::max(2.0f * dpi, (h - bar - seekReserve - bs) * 0.5f));
+    float bx = leftX0;
     for (int i = 0; i < kTransportButtons; ++i) {
         const ImVec2 a(bx, by), b(bx + bs, by + bs);
         const bool hover = ImGui::IsMouseHoveringRect(a, b);
@@ -588,13 +752,13 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
         bx += bs + 6.0f * dpi + (i == 4 ? 8.0f * dpi : 0.0f);
     }
 
-    // Glosnosc (prawa strona): etykieta + suwak.
+    // Glosnosc: w ukladzie Classic poziomy suwak po prawej; w Compact pionowy fader jest w panelu Wzorzec.
     const float volW = lh * 6.0f;
     const float volLabelW = lh * 4.2f;
     const float volX1 = wp.x + w - 10.0f * dpi;
     const float volX0 = volX1 - volW;
-    const float vcy = by + bs * 0.5f;
-    {
+    if (!compact) {
+        const float vcy = by + bs * 0.5f;
         char vb[32];
         std::snprintf(vb, sizeof vb, "%s %d%%", tr(Str::Volume), static_cast<int>(view.volume * 100.0f + 0.5f));
         const float lw = ImGui::CalcTextSize(vb).x;
@@ -611,9 +775,11 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
         dl->AddRectFilled(a, ImVec2(volX0 + volW * std::clamp(view.volume, 0.0f, 1.0f), b.y), col32(p.accent));
         tGrid_.reg(2, 0);
         if (ringAt(tGrid_, focused, 2, 0)) drawFocusRing(dl, ha, hb, dpi);
+    } else {
+        tGrid_.reg(2, 0); // zachowanie nawigacji klawiatura (glosnosc) w panelu Transport
     }
 
-    // Czas i tytul.
+    // Czas utworu.
     const SeekBar sb = [&] {
         const TrackInfo* ti = view.info.get();
         return makeSeekBar(view.transport.audibleFrame, view.transport.totalFrames,
@@ -628,20 +794,189 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
     else
         std::snprintf(tb, sizeof tb, "%s / %s", formatTime(framesToSeconds(shownPos, view.sampleRate)).c_str(),
                       sb.infinite ? "inf" : formatTime(framesToSeconds(sb.length, view.sampleRate)).c_str());
-    const float tx = bx + 8.0f * dpi;
-    const float ty = by + (bs - lh) * 0.5f;
-    dl->AddText(ImVec2(tx, ty), col32(p.text), tb);
-    const std::string title = view.loading ? sanitizeForDisplay(view.loadingName) : trackTitle(view, jp(view));
+
     if (compact) {
-        // W ukladzie Compact powiekszony, czytelny tytul na pelna szerokosc panelu Transport nad przyciskami.
-        ImFont* font = ImGui::GetFont();
-        const float titleFontSize = ImGui::GetFontSize() * 1.35f;
-        const float tty = wp.y + bar + std::max(2.0f * dpi, (titleRowH - titleFontSize) * 0.5f);
-        dl->PushClipRect(ImVec2(wp.x + 8.0f * dpi, wp.y + bar), ImVec2(wp.x + w - 8.0f * dpi, wp.y + bar + titleRowH), true);
-        dl->AddText(font, titleFontSize, ImVec2(wp.x + 8.0f * dpi, tty),
-                    col32(has ? p.accent : p.textDim), title.c_str());
+        // Lewa kolumna: zawijany tytul -> przyciski -> czas + info o utworze -> szybkie przyciski (F10/Petla/EN/F12).
+        const float leftColW = std::max(lh * 6.0f, btnsRight - leftX0);
+        dl->PushClipRect(ImVec2(leftX0, areaY0), ImVec2(btnsRight, areaY0 + titleH + 2.0f), true);
+        dl->AddText(font, titleFontSize, ImVec2(leftX0, areaY0),
+                    col32(has ? p.accent : p.textDim), title.c_str(), nullptr, leftColW);
         dl->PopClipRect();
+
+        const float smallFont = ImGui::GetFontSize() * 0.84f;
+        const float smallLh = lh * 0.88f;
+        const float qBtnH = std::clamp(lh * 1.28f, lh + 2.0f * dpi, lh * 1.6f);
+        const float qBtnY = areaY1 - qBtnH;
+
+        const float belowBtnsY = by + bs + 3.0f * dpi;
+        if (belowBtnsY + smallLh <= qBtnY) {
+            // Czas + skrot metadanych pod przyciskami transportu.
+            std::string meta1, meta2;
+            if (view.hasTrack()) {
+                const loader::LoadedTrack& t = *view.track;
+                const format::Gd3Language gl = gd3Lang(jp(view));
+                if (t.gd3.present) {
+                    meta1 = sanitizeForDisplay(t.gd3.game(gl));
+                    const std::string sys = sanitizeForDisplay(t.gd3.system(gl));
+                    const std::string aut = sanitizeForDisplay(t.gd3.author(gl));
+                    if (!sys.empty() && !aut.empty()) meta2 = sys + " | " + aut;
+                    else meta2 = !sys.empty() ? sys : aut;
+                }
+                if (meta2.empty() && view.info && !view.info->layout.devices.empty()) {
+                    for (std::size_t di = 0; di < view.info->layout.devices.size(); ++di) {
+                        if (di > 0) meta2 += " + ";
+                        meta2 += view.info->layout.devices[di].name;
+                    }
+                }
+            }
+            const float timeW = ImGui::CalcTextSize(tb).x;
+            clippedText(dl, leftX0, btnsRight, belowBtnsY, col32(p.text), tb);
+            if (!meta1.empty() && leftX0 + timeW + 8.0f * dpi < btnsRight - lh * 3.0f) {
+                const float mx = leftX0 + timeW + 8.0f * dpi;
+                dl->PushClipRect(ImVec2(mx, belowBtnsY), ImVec2(btnsRight, std::min(qBtnY - 2.0f * dpi, belowBtnsY + lh + 2.0f)), true);
+                dl->AddText(font, smallFont, ImVec2(mx, belowBtnsY + (lh - smallFont) * 0.5f), col32(p.textDim), meta1.c_str());
+                dl->PopClipRect();
+            }
+            const float line2Y = belowBtnsY + lh + 2.0f * dpi;
+            if (!meta2.empty() && line2Y + smallLh <= qBtnY - 1.0f * dpi) {
+                dl->PushClipRect(ImVec2(leftX0, line2Y), ImVec2(btnsRight, qBtnY - 1.0f * dpi), true);
+                dl->AddText(font, smallFont, ImVec2(leftX0, line2Y), col32(p.textDim), meta2.c_str());
+                dl->PopClipRect();
+            }
+        }
+
+        // Szybkie przyciski na dole lewej kolumny: [● LPF] [F10] [Petla] [EN/JP] [F12]
+        if (qBtnY >= by + bs + 2.0f * dpi) {
+            auto quickBtn = [&](float x0, float x1, const std::string& lbl, bool active, const char* tip, bool led = false) {
+                const ImVec2 qa(x0, qBtnY), qb(x1, areaY1);
+                const bool hov = ImGui::IsMouseHoveringRect(qa, qb);
+                dl->AddRectFilled(qa, qb, col32(active ? withAlpha(led ? p.vuLow : p.accent, 0.24f)
+                                                       : (hov ? p.gridBeat : p.panelHeader)));
+                dl->AddRect(qa, qb, col32(hov ? p.focusBorder : (active ? (led ? p.vuLow : p.accent) : p.border)),
+                            0.0f, 0, active && led ? 1.5f * dpi : 1.0f);
+                const ImVec2 ts = font->CalcTextSizeA(smallFont, FLT_MAX, 0.0f, lbl.c_str());
+                const float ledR = led ? std::max(2.5f, 3.0f * dpi) : 0.0f;
+                const float ledSpace = led ? (ledR * 2.0f + 5.0f * dpi) : 0.0f;
+                const float contentW = ledSpace + ts.x;
+                const float startX = qa.x + std::max(3.0f * dpi, (qb.x - qa.x - contentW) * 0.5f);
+                const float midY = (qa.y + qb.y) * 0.5f;
+                dl->PushClipRect(qa, qb, true);
+                if (led) {
+                    const ImVec2 lc(startX + ledR, midY);
+                    if (active) dl->AddCircleFilled(lc, ledR + 2.0f * dpi, col32(withAlpha(p.vuLow, 0.30f)));
+                    dl->AddCircleFilled(lc, ledR, col32(active ? p.vuLow : p.vuOff));
+                    dl->AddCircle(lc, ledR, col32(active ? p.text : p.border));
+                }
+                dl->AddText(font, smallFont,
+                            ImVec2(startX + ledSpace, qa.y + (qb.y - qa.y - ts.y) * 0.5f),
+                            col32(active ? (led ? p.vuLow : p.accent) : (hov ? p.accent : p.text)), lbl.c_str());
+                dl->PopClipRect();
+                if (hov && tip) ImGui::SetTooltip("%s", tip);
+                return hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+            };
+            const float qGap = 3.0f * dpi;
+            const float lpfW = std::clamp(leftColW * 0.28f, lh * 3.4f, leftColW * 0.34f);
+            const float qw = (leftColW - lpfW - 4.0f * qGap) * 0.25f;
+            const bool warmOn = view.settings && view.settings->playback.warmFilter;
+            if (quickBtn(leftX0, leftX0 + lpfW, "LPF", warmOn, tr(Str::SetWarmFilter), true)) {
+                if (view.settings) {
+                    settings::Settings s = *view.settings;
+                    s.playback.warmFilter = !s.playback.warmFilter;
+                    actions.applySettings(s);
+                }
+            }
+            const float bx0 = leftX0 + lpfW + qGap;
+            const std::uint32_t loops = view.settings ? view.settings->playback.loopCount : 2u;
+            char loopLbl[24];
+            if (loops == 0) std::snprintf(loopLbl, sizeof loopLbl, "inf");
+            else std::snprintf(loopLbl, sizeof loopLbl, "%ux", loops);
+            if (quickBtn(bx0, bx0 + qw, "F10", settingsOpen_, tr(Str::SetTitle))) {
+                openSettings();
+            }
+            if (quickBtn(bx0 + (qw + qGap), bx0 + 2.0f * qw + qGap, loopLbl, loops == 0, tr(Str::SetLoops))) {
+                if (view.settings) {
+                    settings::Settings s = *view.settings;
+                    s.playback.loopCount = (s.playback.loopCount == 1u) ? 2u : (s.playback.loopCount == 2u ? 0u : 1u);
+                    actions.applySettings(s);
+                }
+            }
+            if (quickBtn(bx0 + 2.0f * (qw + qGap), bx0 + 3.0f * qw + 2.0f * qGap,
+                         jp(view) ? "JP" : "EN", jp(view), tr(Str::Gd3Toggle))) {
+                toggleGd3(view, actions);
+            }
+            if (quickBtn(bx0 + 3.0f * (qw + qGap), btnsRight, "F12", diag_, tr(Str::Diagnostics))) {
+                diag_ = !diag_;
+            }
+        }
+
+        // Srodkowa kolumna: kwadratowy wektoroskop; prawa kolumna: analizator widma na cala wysokosc.
+        const float midX0 = btnsRight + 10.0f * dpi;
+        const float panelRight = wp.x + w - 8.0f * dpi;
+        const float remainW = panelRight - midX0;
+
+        const ScopeBuffer* scb = view.scope;
+        bool haveScope = false;
+        if (scb && scb->epoch() == view.transport.epoch && view.transport.state != TransportState::Idle &&
+            view.transport.state != TransportState::Failed)
+            haveScope = scb->extract(view.transport.audibleFrame, kScopeFrames, scopeL_, scopeR_);
+
+        float rightX0 = midX0;
+        if (areaH >= lh * 3.0f && remainW >= lh * 3.0f) {
+            const float vecSize = std::min(areaH, remainW);
+            const float vy = areaY0 + (areaH - vecSize) * 0.5f;
+            drawVectorscope(dl, ImVec2(midX0, vy), ImVec2(midX0 + vecSize, vy + vecSize), haveScope, scopeL_, scopeR_, dpi);
+            rightX0 = midX0 + vecSize + 10.0f * dpi;
+        }
+
+        const float rightW = panelRight - rightX0;
+        if (rightW >= lh * 6.0f && areaH >= lh * 3.0f) {
+            const float dt = std::clamp(io.DeltaTime, 0.0f, 0.1f);
+            updateSpectrumBands(haveScope && st == TransportState::Playing, scopeL_, scopeR_,
+                                view.sampleRate, dt, kMiniSpecBands, miniSpecLevel_, miniSpecPeak_, miniSpecPeakAge_);
+
+            const ImVec2 sa(rightX0, areaY0), sbRect(panelRight, areaY1);
+            dl->AddRectFilled(sa, sbRect, col32(p.scopeCell));
+            dl->AddRect(sa, sbRect, col32(p.scopeGrid));
+            const float padS = 4.0f * dpi;
+            const float axisH = smallLh + 1.0f * dpi;
+            const float plotW = std::max(4.0f, (sbRect.x - sa.x) - 2.0f * padS);
+            const float plotH = std::max(6.0f, (sbRect.y - sa.y) - 2.0f * padS - axisH);
+            const float plotTop = sa.y + padS;
+            const float plotB = plotTop + plotH;
+            for (int gi = 1; gi < 4; ++gi) {
+                const float gy = plotTop + plotH * static_cast<float>(gi) * 0.25f;
+                dl->AddLine(ImVec2(sa.x + padS, gy), ImVec2(sbRect.x - padS, gy), col32(withAlpha(p.scopeGrid, 0.6f)));
+            }
+            const float gapX = std::max(1.0f, 1.5f * dpi);
+            const float bw = (plotW - gapX * static_cast<float>(kMiniSpecBands - 1)) / static_cast<float>(kMiniSpecBands);
+            for (int b = 0; b < kMiniSpecBands; ++b) {
+                const float xBar = sa.x + padS + static_cast<float>(b) * (bw + gapX);
+                const float bh = miniSpecLevel_[b] * plotH;
+                if (bh > 0.5f) {
+                    const ImVec4 c = miniSpecLevel_[b] > 0.82f ? p.vuHigh : (miniSpecLevel_[b] > 0.55f ? p.vuMid : p.vuLow);
+                    dl->AddRectFilled(ImVec2(xBar, plotB - bh), ImVec2(xBar + bw, plotB), col32(c));
+                }
+                if (miniSpecPeak_[b] > 0.01f) {
+                    const float pky = plotB - miniSpecPeak_[b] * plotH;
+                    dl->AddRectFilled(ImVec2(xBar, pky - 1.8f * dpi), ImVec2(xBar + bw, pky), col32(p.accent));
+                }
+            }
+            const float sr = view.sampleRate > 0 ? static_cast<float>(view.sampleRate) : 44100.0f;
+            const float fMin = 45.0f, fMax = std::min(18000.0f, sr * 0.48f);
+            struct FreqLbl { float hz; const char* txt; };
+            constexpr FreqLbl kLbls[] = {{100.0f, "100"}, {1000.0f, "1k"}, {10000.0f, "10k"}};
+            for (const FreqLbl& fl : kLbls) {
+                if (fl.hz < fMin || fl.hz > fMax) continue;
+                const float u = std::log(fl.hz / fMin) / std::log(fMax / fMin);
+                const float tw = font->CalcTextSizeA(smallFont, FLT_MAX, 0.0f, fl.txt).x;
+                const float lx = std::clamp(sa.x + padS + plotW * u - tw * 0.5f, sa.x + padS, sbRect.x - padS - tw);
+                dl->AddText(font, smallFont, ImVec2(lx, plotB + dpi), col32(p.textDim), fl.txt);
+            }
+        }
     } else {
+        const float tx = bx + 8.0f * dpi;
+        const float ty = by + (bs - lh) * 0.5f;
+        dl->AddText(ImVec2(tx, ty), col32(p.text), tb);
         const float titleX = tx + ImGui::CalcTextSize("00:00 / 00:00").x + lh;
         clippedText(dl, titleX, volX0 - volLabelW - 8.0f * dpi, ty, col32(has ? p.accent : p.textDim), title.c_str());
     }
@@ -649,7 +984,6 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
     // Pasek pozycji (mysz: klik/przeciaganie; klawiatura: Lewo/Prawo przy fokusie panelu).
     const float px = wp.x + 8.0f * dpi;
     const float pw = w - 16.0f * dpi;
-    const float py = wp.y + h - (compact ? 12.0f * dpi : 6.0f * dpi);
     const ImVec2 ha(px, py - 6.0f * dpi), hb(px + pw, py + seekBarH + 6.0f * dpi);
     if (!seekDrag_ && sb.length > 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
         ImGui::IsMouseHoveringRect(ha, hb)) {
@@ -794,9 +1128,10 @@ void PlayerScreen::drawInfo(NavInput& nav, const PlayerView& view, PlayerActions
 
     // [E4] Wiersze sa zawijane do szerokosci panelu (tytuly, autorzy, notatki GD3, dlugie sciezki), wiec maja rozne
     // wysokosci; przewijanie jest w pikselach (krok = jeden wiersz tekstu), wspolna funkcja clampScroll.
-    // W ukladzie Compact (gdy panel Info jest szeroki) wyswietlamy dwie kolumny tekstu obok siebie.
+    // W ukladzie Compact (gdy panel Info jest szeroki) wyswietlamy 2 lub 3 kolumny tekstu obok siebie.
     const bool compact = isCompactLayout(view);
-    const bool twoCols = compact && w >= lh * 24.0f && rows.size() > 1;
+    const int numCols = (compact && w >= lh * 34.0f && rows.size() > 2) ? 3
+                        : (compact && w >= lh * 22.0f && rows.size() > 1) ? 2 : 1;
     const float lineH = lh + 3.0f * dpi;
     infoStep_ = lineH;
     const float padX = 6.0f * dpi;
@@ -807,24 +1142,29 @@ void PlayerScreen::drawInfo(NavInput& nav, const PlayerView& view, PlayerActions
     ImFont* font = ImGui::GetFont();
     const float fontSize = ImGui::GetFontSize();
 
-    if (twoCols) {
-        const float colGap = 10.0f * dpi;
+    if (numCols > 1) {
+        const float colGap = 8.0f * dpi;
         const float usableW = std::max(lh * 8.0f, w - 2.0f * padX - sbW - 4.0f * dpi);
-        const float colW = (usableW - colGap) * 0.5f;
-        const float labelW = std::min(lh * 5.8f, colW * 0.36f);
-        const std::size_t splitIdx = (rows.size() + 1) / 2;
+        const float colW = (usableW - colGap * static_cast<float>(numCols - 1)) / static_cast<float>(numCols);
+        const float labelW = std::min(lh * 5.6f, colW * 0.36f);
+        std::size_t splits[4] = {};
+        const std::size_t baseCnt = rows.size() / static_cast<std::size_t>(numCols);
+        const std::size_t remCnt = rows.size() % static_cast<std::size_t>(numCols);
+        for (int c = 0; c < numCols; ++c)
+            splits[c + 1] = splits[c] + baseCnt + (static_cast<std::size_t>(c) < remCnt ? 1u : 0u);
         auto wrapWidthOf = [&](const Row& r) { return std::max(lh, colW - (r.wide ? 0.0f : labelW)); };
 
         std::vector<float> heights(rows.size());
-        float leftH = 0.0f, rightH = 0.0f;
-        for (std::size_t i = 0; i < rows.size(); ++i) {
-            const Row& r = rows[i];
-            const float vh = r.value.empty() ? 0.0f : ImGui::CalcTextSize(r.value.c_str(), nullptr, false, wrapWidthOf(r)).y;
-            heights[i] = std::max(lh, vh) + 2.0f * dpi;
-            if (i < splitIdx) leftH += heights[i];
-            else rightH += heights[i];
+        float colH[3] = {0.0f, 0.0f, 0.0f};
+        for (int c = 0; c < numCols; ++c) {
+            for (std::size_t i = splits[c]; i < splits[c + 1]; ++i) {
+                const Row& r = rows[i];
+                const float vh = r.value.empty() ? 0.0f : ImGui::CalcTextSize(r.value.c_str(), nullptr, false, wrapWidthOf(r)).y;
+                heights[i] = std::max(lh, vh) + 2.0f * dpi;
+                colH[c] += heights[i];
+            }
         }
-        const float content = std::max(leftH, rightH);
+        const float content = std::max({colH[0], colH[1], colH[2]});
         infoViewH_ = viewH;
         infoContentH_ = content;
         if (ImGui::IsWindowHovered()) {
@@ -833,11 +1173,7 @@ void PlayerScreen::drawInfo(NavInput& nav, const PlayerView& view, PlayerActions
         }
         infoScrollPx_ = std::round(clampScroll(infoScrollPx_, content, viewH));
 
-        const float col0X = wp.x + padX;
-        const float col1X = col0X + colW + colGap;
-        const float sepX = col0X + colW + colGap * 0.5f;
         dl->PushClipRect(ImVec2(wp.x + 1.0f, bodyTop), ImVec2(wp.x + w - 1.0f, bodyBottom), true);
-        dl->AddLine(ImVec2(sepX, bodyTop), ImVec2(sepX, bodyBottom), col32(p.border));
         auto drawColumn = [&](std::size_t from, std::size_t to, float cx) {
             float ry = bodyTop - infoScrollPx_;
             for (std::size_t i = from; i < to; ++i) {
@@ -852,8 +1188,14 @@ void PlayerScreen::drawInfo(NavInput& nav, const PlayerView& view, PlayerActions
                 if (ry > bodyBottom) break;
             }
         };
-        drawColumn(0, splitIdx, col0X);
-        drawColumn(splitIdx, rows.size(), col1X);
+        for (int c = 0; c < numCols; ++c) {
+            const float cx = wp.x + padX + static_cast<float>(c) * (colW + colGap);
+            if (c > 0) {
+                const float sepX = cx - colGap * 0.5f;
+                dl->AddLine(ImVec2(sepX, bodyTop), ImVec2(sepX, bodyBottom), col32(p.border));
+            }
+            drawColumn(splits[c], splits[c + 1], cx);
+        }
         dl->PopClipRect();
         if (content > viewH) {
             const Thumb t = scrollThumb(infoScrollPx_, content, viewH, viewH, 8.0f * dpi);
@@ -981,7 +1323,8 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
     if (pat && pat->rowCount > 1)
         for (std::uint64_t v = (pat->rowCount - 1) >> 8; v != 0; v >>= 4) ++digits; // 2 cyfry do 0xFF
     if (digits < 2) digits = 2;
-    const float numW = std::floor(cw * (static_cast<float>(digits) + 1.5f));
+    float numW = std::floor(cw * (static_cast<float>(digits) + 1.5f));
+    if (compact) numW = std::max(numW, std::floor(cw * 4.6f));
     const float left = wp.x + 4.0f * dpi;
     const float viewL = left + numW;
     const float rightEdge = wp.x + w - 4.0f * dpi;
@@ -1015,8 +1358,68 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
     const int visRows = std::max(1, static_cast<int>((gridBottom - gridTop) / rowH));
     const int cursorIdx = visRows / 2;
 
+    // Pionowy fader glosnosci w wolnej kolumnie po lewej stronie oscyloskopow (Compact).
+    bool volFaderHovered = false;
+    if (compact) {
+        const float fx0 = left;
+        const float fx1 = viewL - 4.0f * dpi;
+        const float fy0 = devTop;
+        const float fy1 = headTop + headH;
+        if (fx1 - fx0 >= 14.0f * dpi && fy1 - fy0 >= lh * 4.0f) {
+            const float fcx = (fx0 + fx1) * 0.5f;
+            const float trackY0 = fy0 + lh + 4.0f * dpi;
+            const float trackY1 = fy1 - lh - 3.0f * dpi;
+            const float trackH = std::max(12.0f, trackY1 - trackY0);
+            const ImVec2 hitA(fx0, fy0), hitB(fx1, fy1);
+            volFaderHovered = !modalOpen() && ImGui::IsMouseHoveringRect(hitA, hitB);
+            if (!volumeDrag_ && volFaderHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                volumeDrag_ = true;
+                nav.setFocus(Panel::Transport);
+            }
+            if (volumeDrag_) {
+                const float frac = std::clamp(1.0f - (io.MousePos.y - trackY0) / trackH, 0.0f, 1.0f);
+                actions.setVolume(frac);
+                if (!io.MouseDown[0]) volumeDrag_ = false;
+            }
+            if (volFaderHovered && io.MouseWheel != 0.0f) {
+                const float nv = std::clamp(view.volume + (io.MouseWheel > 0.0f ? kVolumeStep : -kVolumeStep), 0.0f, 1.0f);
+                actions.setVolume(nv);
+            }
+            // Wartosc procentowa u gory
+            char pct[12];
+            std::snprintf(pct, sizeof pct, "%d%%", static_cast<int>(view.volume * 100.0f + 0.5f));
+            const float pctW = ImGui::CalcTextSize(pct).x;
+            dl->AddText(ImVec2(fcx - pctW * 0.5f, fy0 + dpi),
+                        col32(volumeDrag_ || volFaderHovered ? p.accent : p.textDim), pct);
+            // Tor fadera + podzialki
+            const float trW = 4.0f * dpi;
+            const ImVec2 ta(fcx - trW * 0.5f, trackY0), tb(fcx + trW * 0.5f, trackY1);
+            dl->AddRectFilled(ta, tb, col32(p.border));
+            for (int t = 1; t <= 3; ++t) {
+                const float ty = trackY0 + trackH * static_cast<float>(t) * 0.25f;
+                dl->AddLine(ImVec2(fcx - 7.0f * dpi, ty), ImVec2(fcx - 4.0f * dpi, ty), col32(p.scopeGrid));
+                dl->AddLine(ImVec2(fcx + 4.0f * dpi, ty), ImVec2(fcx + 7.0f * dpi, ty), col32(p.scopeGrid));
+            }
+            const float volClamped = std::clamp(view.volume, 0.0f, 1.0f);
+            const float fillY = trackY1 - trackH * volClamped;
+            dl->AddRectFilled(ImVec2(ta.x, fillY), tb, col32(p.accent));
+            // Uchwyt suwaka
+            const float capW = std::min((fx1 - fx0) * 0.72f, 14.0f * dpi);
+            const float capH = 5.0f * dpi;
+            const ImVec2 ca(fcx - capW * 0.5f, fillY - capH * 0.5f);
+            const ImVec2 cb(fcx + capW * 0.5f, fillY + capH * 0.5f);
+            dl->AddRectFilled(ca, cb, col32(volumeDrag_ || volFaderHovered ? p.accent : p.text));
+            dl->AddRect(ca, cb, col32(p.panel));
+            // Etykieta na dole
+            const char* vLbl = tr(Str::Volume);
+            const float vLblW = ImGui::CalcTextSize(vLbl).x;
+            dl->AddText(ImVec2(fcx - vLblW * 0.5f, trackY1 + 2.0f * dpi), col32(p.textDim), vLbl);
+            if (volFaderHovered) ImGui::SetTooltip("%s %s", vLbl, pct);
+        }
+    }
+
     // Kolko: z Shift przesuwa widok, bez Shift kursor kanalu (widok podaza za kursorem).
-    if (ImGui::IsWindowHovered()) {
+    if (ImGui::IsWindowHovered() && !volFaderHovered) {
         const float wheel = io.MouseWheel;
         if (wheel != 0.0f) {
             if (io.KeyShift) colScroll_ = wheelScroll(colScroll_, wheel, colW * 0.5f, content, viewW);
@@ -1388,30 +1791,87 @@ void PlayerScreen::drawChannelToolbar(NavInput& nav, const PlayerView& view, Pla
     }
 }
 
-void PlayerScreen::drawScope(const PlayerView& view, float x, float y, float w, float h)
+namespace {
+
+void drawHorizVuBar(ImDrawList* dl, ImVec2 a, ImVec2 b, const VuMeter& m, float dpi)
 {
+    const Palette& p = palette();
+    const float w = b.x - a.x;
+    const float h = b.y - a.y;
+    if (w < 4.0f || h < 2.0f) return;
+    const float segPitch = std::max(3.0f, 5.0f * dpi);
+    const int segs = std::clamp(static_cast<int>(w / segPitch), 8, 64);
+    const float gap = std::max(1.0f, dpi);
+    const float sw = (w - gap * static_cast<float>(segs - 1)) / static_cast<float>(segs);
+    const int lit = VuMeter::litSegments(m.level, segs);
+    const int pk = VuMeter::litSegments(m.peak, segs);
+    auto segColor = [&](int idx) -> ImU32 {
+        const float frac = static_cast<float>(idx + 1) / static_cast<float>(segs);
+        if (frac > 0.85f) return col32(p.vuHigh);
+        if (frac > 0.65f) return col32(p.vuMid);
+        return col32(p.vuLow);
+    };
+    for (int i = 0; i < segs; ++i) {
+        const float sx = a.x + static_cast<float>(i) * (sw + gap);
+        const bool on = i < lit || (pk > 0 && i == pk - 1);
+        dl->AddRectFilled(ImVec2(sx, a.y), ImVec2(sx + sw, b.y), on ? segColor(i) : col32(p.vuOff));
+    }
+}
+
+} // namespace
+
+void PlayerScreen::drawScope(const PlayerView& view, PlayerActions& actions, float x, float y, float w, float h)
+{
+    if (view.settings)
+        masterScopeMode_ = static_cast<MasterScopeMode>(view.settings->ui.masterScopeView);
     const Palette& p = palette();
     if (!beginPanel("##scope", x, y, w, h)) { ImGui::End(); return; }
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float bar = drawFrame(dl, tr(Str::PanelScope), false);
     const float dpi = ImGui::GetStyle().FontScaleDpi;
-    const ImVec2 wp = ImGui::GetWindowPos();
-
-    const float ax = wp.x + 4.0f * dpi, ay = wp.y + bar + 4.0f * dpi;
     const float lh = ImGui::GetTextLineHeight();
-    const float vuBarW = 9.0f * dpi;
-    const float vuRegion = 2.0f * vuBarW + 14.0f * dpi; // dwa slupki master L/R po prawej
-    const float aw = w - 8.0f * dpi - vuRegion, ah = h - bar - 8.0f * dpi;
-    if (aw < 8.0f || ah < 8.0f) { ImGui::End(); return; }
-    const float cy = ay + ah * 0.5f;
+    const ImVec2 wp = ImGui::GetWindowPos();
+    const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.0f, 0.1f);
 
-    for (int i = 1; i < 8; ++i) {
-        const float gx = ax + aw * i / 8.0f;
-        dl->AddLine(ImVec2(gx, ay), ImVec2(gx, ay + ah), col32(p.scopeGrid));
-    }
-    for (int i = 0; i <= 4; ++i) {
-        const float gy = ay + ah * i / 4.0f;
-        dl->AddLine(ImVec2(ax, gy), ImVec2(ax + aw, gy), col32(p.scopeGrid));
+    // Przelacznik trybu dolnego oscyloskopu w pasku tytulu (prawa strona): Oscyloskop | VU | Widmo | Sygnal.
+    {
+        struct ModeBtn { MasterScopeMode mode; Str str; };
+        constexpr ModeBtn kModes[] = {
+            {MasterScopeMode::Oscilloscope, Str::ScopeModeOsc},
+            {MasterScopeMode::VuMeter, Str::ScopeModeVu},
+            {MasterScopeMode::Spectrum, Str::ScopeModeSpectrum},
+            {MasterScopeMode::SignalAnalyzer, Str::ScopeModeSignal},
+        };
+        const float pad = 5.0f * dpi;
+        const float btnGap = 3.0f * dpi;
+        float totalW = 0.0f;
+        float widths[4] = {};
+        for (int i = 0; i < 4; ++i) {
+            widths[i] = ImGui::CalcTextSize(tr(kModes[i].str)).x + 2.0f * pad;
+            totalW += widths[i] + (i > 0 ? btnGap : 0.0f);
+        }
+        const float titleW = ImGui::CalcTextSize(tr(Str::PanelScope)).x + 14.0f * dpi;
+        if (titleW + totalW < w) {
+            float bx = wp.x + w - totalW - 4.0f * dpi;
+            for (int i = 0; i < 4; ++i) {
+                const ImVec2 a(bx, wp.y + dpi), b(bx + widths[i], wp.y + bar - dpi);
+                const bool active = masterScopeMode_ == kModes[i].mode;
+                const bool hover = ImGui::IsMouseHoveringRect(a, b);
+                dl->AddRectFilled(a, b, col32(active ? withAlpha(p.accent, 0.25f) : (hover ? p.gridBeat : p.panel)));
+                dl->AddRect(a, b, col32(active ? p.accent : (hover ? p.focusBorder : p.border)));
+                dl->AddText(ImVec2(a.x + pad, wp.y + 2.0f * dpi),
+                            col32(active ? p.accent : (hover ? p.text : p.textDim)), tr(kModes[i].str));
+                if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    masterScopeMode_ = kModes[i].mode;
+                    if (view.settings) {
+                        settings::Settings s = *view.settings;
+                        s.ui.masterScopeView = static_cast<settings::MasterScopeView>(masterScopeMode_);
+                        actions.applySettings(s);
+                    }
+                }
+                bx += widths[i] + btnGap;
+            }
+        }
     }
 
     // Dane: okno zaczynajace sie od pozycji slyszanej (nie renderowanej) i triggera na zerze.
@@ -1422,31 +1882,195 @@ void PlayerScreen::drawScope(const PlayerView& view, float x, float y, float w, 
         view.transport.state != TransportState::Failed)
         have = sb->extract(view.transport.audibleFrame, kScopeFrames, scopeL_, scopeR_);
 
-    static std::vector<ImVec2> pts;
-    const int n = std::clamp(static_cast<int>(aw / (2.0f * dpi)), 64, 1024);
-    pts.resize(static_cast<std::size_t>(n));
-    dl->PushClipRect(ImVec2(ax, ay), ImVec2(ax + aw, ay + ah), true);
-    for (int pass = 0; pass < 2; ++pass) {
-        const std::vector<float>& src = pass == 0 ? scopeR_ : scopeL_; // L na wierzchu
-        for (int i = 0; i < n; ++i) {
-            const float u = static_cast<float>(i) / static_cast<float>(n - 1);
-            float v = 0.0f;
-            if (have) v = std::clamp(src[static_cast<std::size_t>(u * static_cast<float>(kScopeFrames - 1))], -1.0f, 1.0f);
-            pts[static_cast<std::size_t>(i)] = ImVec2(ax + aw * u, cy - v * ah * 0.5f * 0.95f);
-        }
-        dl->AddPolyline(pts.data(), n, col32(pass == 0 ? p.scopeLineR : p.scopeLine), ImDrawFlags_None, 1.5f * dpi);
-    }
-    dl->PopClipRect();
+    const float ax = wp.x + 4.0f * dpi, ay = wp.y + bar + 4.0f * dpi;
+    const float fullW = w - 8.0f * dpi, ah = h - bar - 8.0f * dpi;
+    if (fullW < 12.0f || ah < 8.0f) { ImGui::End(); return; }
 
-    // Master VU (L/R), jak ProTracker: pionowe segmenty + litery pod slupkami.
-    {
-        const float vx = ax + aw + 8.0f * dpi;
-        const float vy1 = ay + ah - lh;
-        const ImVec2 la(vx, ay), lb(vx + vuBarW, vy1), ra(vx + vuBarW + 4.0f * dpi, ay), rb(vx + 2.0f * vuBarW + 4.0f * dpi, vy1);
-        drawVuBar(dl, la, lb, vu_.masterL(), false);
-        drawVuBar(dl, ra, rb, vu_.masterR(), false);
-        dl->AddText(ImVec2(la.x + (vuBarW - ImGui::CalcTextSize("L").x) * 0.5f, vy1 + dpi), col32(p.scopeLine), "L");
-        dl->AddText(ImVec2(ra.x + (vuBarW - ImGui::CalcTextSize("R").x) * 0.5f, vy1 + dpi), col32(p.scopeLineR), "R");
+    if (masterScopeMode_ == MasterScopeMode::Oscilloscope) {
+        const float vuBarW = 9.0f * dpi;
+        const float vuRegion = 2.0f * vuBarW + 14.0f * dpi; // dwa slupki master L/R po prawej
+        const float aw = fullW - vuRegion;
+        if (aw < 8.0f) { ImGui::End(); return; }
+        const float cy = ay + ah * 0.5f;
+
+        for (int i = 1; i < 8; ++i) {
+            const float gx = ax + aw * i / 8.0f;
+            dl->AddLine(ImVec2(gx, ay), ImVec2(gx, ay + ah), col32(p.scopeGrid));
+        }
+        for (int i = 0; i <= 4; ++i) {
+            const float gy = ay + ah * i / 4.0f;
+            dl->AddLine(ImVec2(ax, gy), ImVec2(ax + aw, gy), col32(p.scopeGrid));
+        }
+
+        static std::vector<ImVec2> pts;
+        const int n = std::clamp(static_cast<int>(aw / (2.0f * dpi)), 64, 1024);
+        pts.resize(static_cast<std::size_t>(n));
+        dl->PushClipRect(ImVec2(ax, ay), ImVec2(ax + aw, ay + ah), true);
+        for (int pass = 0; pass < 2; ++pass) {
+            const std::vector<float>& src = pass == 0 ? scopeR_ : scopeL_; // L na wierzchu
+            for (int i = 0; i < n; ++i) {
+                const float u = static_cast<float>(i) / static_cast<float>(n - 1);
+                float v = 0.0f;
+                if (have) v = std::clamp(src[static_cast<std::size_t>(u * static_cast<float>(kScopeFrames - 1))], -1.0f, 1.0f);
+                pts[static_cast<std::size_t>(i)] = ImVec2(ax + aw * u, cy - v * ah * 0.5f * 0.95f);
+            }
+            dl->AddPolyline(pts.data(), n, col32(pass == 0 ? p.scopeLineR : p.scopeLine), ImDrawFlags_None, 1.5f * dpi);
+        }
+        dl->PopClipRect();
+
+        // Master VU (L/R), jak ProTracker: pionowe segmenty + litery pod slupkami.
+        {
+            const float vx = ax + aw + 8.0f * dpi;
+            const float vy1 = ay + ah - lh;
+            const ImVec2 la(vx, ay), lb(vx + vuBarW, vy1), ra(vx + vuBarW + 4.0f * dpi, ay), rb(vx + 2.0f * vuBarW + 4.0f * dpi, vy1);
+            drawVuBar(dl, la, lb, vu_.masterL(), false);
+            drawVuBar(dl, ra, rb, vu_.masterR(), false);
+            dl->AddText(ImVec2(la.x + (vuBarW - ImGui::CalcTextSize("L").x) * 0.5f, vy1 + dpi), col32(p.scopeLine), "L");
+            dl->AddText(ImVec2(ra.x + (vuBarW - ImGui::CalcTextSize("R").x) * 0.5f, vy1 + dpi), col32(p.scopeLineR), "R");
+        }
+    } else if (masterScopeMode_ == MasterScopeMode::VuMeter) {
+        // Duze poziome wskazniki VU L/R ze skala dB i odczytem szczytu.
+        const float lblW = ImGui::CalcTextSize("L").x + 8.0f * dpi;
+        const float dbW = ImGui::CalcTextSize("-48.0 dB").x + 14.0f * dpi;
+        const float barX0 = ax + lblW;
+        const float barX1 = ax + fullW - dbW;
+        const float scaleH = lh + 2.0f * dpi;
+        const float barsH = std::max(8.0f, ah - scaleH - 4.0f * dpi);
+        const float gapY = 4.0f * dpi;
+        const float eachH = std::max(4.0f, (barsH - gapY) * 0.5f);
+
+        auto formatDb = [](float level, char out[16]) {
+            if (level <= 0.0005f) std::snprintf(out, 16, "-inf dB");
+            else {
+                const float db = (level - 1.0f) * kVuFloorDb;
+                std::snprintf(out, 16, "%+5.1f dB", db);
+            }
+        };
+
+        const VuMeter& ml = vu_.masterL();
+        const VuMeter& mr = vu_.masterR();
+        const float yL = ay;
+        const float yR = ay + eachH + gapY;
+        dl->AddText(ImVec2(ax + 2.0f * dpi, yL + (eachH - lh) * 0.5f), col32(p.scopeLine), "L");
+        dl->AddText(ImVec2(ax + 2.0f * dpi, yR + (eachH - lh) * 0.5f), col32(p.scopeLineR), "R");
+        if (barX1 > barX0 + 16.0f) {
+            drawHorizVuBar(dl, ImVec2(barX0, yL), ImVec2(barX1, yL + eachH), ml, dpi);
+            drawHorizVuBar(dl, ImVec2(barX0, yR), ImVec2(barX1, yR + eachH), mr, dpi);
+            // Skala dB pod slupkami.
+            const float sy = yR + eachH + 3.0f * dpi;
+            constexpr float kTicks[] = {-48.0f, -36.0f, -24.0f, -18.0f, -12.0f, -6.0f, -3.0f, 0.0f};
+            for (float db : kTicks) {
+                const float u = std::clamp((db + kVuFloorDb) / kVuFloorDb, 0.0f, 1.0f);
+                const float tx = barX0 + (barX1 - barX0) * u;
+                dl->AddLine(ImVec2(tx, ay), ImVec2(tx, yR + eachH), col32(withAlpha(p.scopeGrid, 0.5f)));
+                char tb[12];
+                std::snprintf(tb, sizeof tb, "%.0f", db);
+                const float tw = ImGui::CalcTextSize(tb).x;
+                const float lx = std::clamp(tx - tw * 0.5f, barX0, barX1 - tw);
+                dl->AddText(ImVec2(lx, sy), col32(p.textDim), tb);
+            }
+        }
+        char dbL[16], dbR[16];
+        formatDb(ml.peak, dbL);
+        formatDb(mr.peak, dbR);
+        dl->AddText(ImVec2(barX1 + 6.0f * dpi, yL + (eachH - lh) * 0.5f), col32(p.text), dbL);
+        dl->AddText(ImVec2(barX1 + 6.0f * dpi, yR + (eachH - lh) * 0.5f), col32(p.text), dbR);
+    } else if (masterScopeMode_ == MasterScopeMode::Spectrum) {
+        // Analizator widma: 512-punktowe FFT z oknem Hanna -> 32 pasma logarytmiczne.
+        updateSpectrumBands(have && view.transport.state == TransportState::Playing, scopeL_, scopeR_,
+                            view.sampleRate, dt, kSpectrumBands, specLevel_, specPeak_, specPeakAge_);
+
+        const float axisH = lh + 1.0f * dpi;
+        const float plotH = std::max(6.0f, ah - axisH);
+        const float plotBottom = ay + plotH;
+        for (int i = 0; i <= 4; ++i) {
+            const float gy = ay + plotH * static_cast<float>(i) / 4.0f;
+            dl->AddLine(ImVec2(ax, gy), ImVec2(ax + fullW, gy), col32(p.scopeGrid));
+        }
+        const float gapX = std::max(1.0f, 2.0f * dpi);
+        const float bw = (fullW - gapX * static_cast<float>(kSpectrumBands - 1)) / static_cast<float>(kSpectrumBands);
+        for (int b = 0; b < kSpectrumBands; ++b) {
+            const float bx = ax + static_cast<float>(b) * (bw + gapX);
+            const float bh = specLevel_[b] * plotH;
+            if (bh > 0.5f) {
+                const ImVec4 c = specLevel_[b] > 0.82f ? p.vuHigh : (specLevel_[b] > 0.55f ? p.vuMid : p.vuLow);
+                dl->AddRectFilled(ImVec2(bx, plotBottom - bh), ImVec2(bx + bw, plotBottom), col32(c));
+            }
+            if (specPeak_[b] > 0.01f) {
+                const float py = plotBottom - specPeak_[b] * plotH;
+                dl->AddRectFilled(ImVec2(bx, py - 2.0f * dpi), ImVec2(bx + bw, py), col32(p.accent));
+            }
+        }
+        // Etykiety czestotliwosci na osi X.
+        const float sr = view.sampleRate > 0 ? static_cast<float>(view.sampleRate) : 44100.0f;
+        const float fMin = 45.0f, fMax = std::min(18000.0f, sr * 0.48f);
+        struct FreqLbl { float hz; const char* txt; };
+        constexpr FreqLbl kLbls[] = {{100.0f, "100 Hz"}, {1000.0f, "1 kHz"}, {10000.0f, "10 kHz"}};
+        for (const FreqLbl& fl : kLbls) {
+            if (fl.hz < fMin || fl.hz > fMax) continue;
+            const float u = std::log(fl.hz / fMin) / std::log(fMax / fMin);
+            const float tw = ImGui::CalcTextSize(fl.txt).x;
+            const float lx = std::clamp(ax + fullW * u - tw * 0.5f, ax, ax + fullW - tw);
+            dl->AddText(ImVec2(lx, plotBottom + dpi), col32(p.textDim), fl.txt);
+        }
+    } else {
+        // Analizator sygnalu: wektoroskop stereo (Lissajous M/S) po lewej + korelacja fazy i metryki po prawej.
+        const float vecSize = std::min(ah, fullW * 0.38f);
+        drawVectorscope(dl, ImVec2(ax, ay), ImVec2(ax + vecSize, ay + ah), have, scopeL_, scopeR_, dpi);
+
+        double sumLL = 0.0, sumRR = 0.0, sumLR = 0.0;
+        float peakL = 0.0f, peakR = 0.0f;
+        if (have) {
+            for (std::size_t i = 0; i < kScopeFrames; ++i) {
+                const float l = scopeL_[i], r = scopeR_[i];
+                sumLL += static_cast<double>(l) * l;
+                sumRR += static_cast<double>(r) * r;
+                sumLR += static_cast<double>(l) * r;
+                peakL = std::max(peakL, std::fabs(l));
+                peakR = std::max(peakR, std::fabs(r));
+            }
+        }
+        const float rmsL = have ? static_cast<float>(std::sqrt(sumLL / static_cast<double>(kScopeFrames))) : 0.0f;
+        const float rmsR = have ? static_cast<float>(std::sqrt(sumRR / static_cast<double>(kScopeFrames))) : 0.0f;
+        const double denom = std::sqrt(sumLL * sumRR);
+        const float corr = (have && denom > 1e-12) ? static_cast<float>(std::clamp(sumLR / denom, -1.0, 1.0)) : 0.0f;
+
+        const float mx0 = ax + vecSize + 10.0f * dpi;
+        const float mw = ax + fullW - mx0;
+        if (mw > lh * 8.0f) {
+            auto toDbStr = [](float v, char buf[16]) {
+                if (v < 1e-5f) std::snprintf(buf, 16, "-inf");
+                else std::snprintf(buf, 16, "%+.1f dB", 20.0f * std::log10(v));
+            };
+            // Pasek korelacji fazy (-1 .. 0 .. +1).
+            const float corrBarH = std::max(8.0f * dpi, lh * 0.7f);
+            char cbuf[32];
+            std::snprintf(cbuf, sizeof cbuf, "Phase: %+.2f", corr);
+            dl->AddText(ImVec2(mx0, ay), col32(p.textDim), cbuf);
+            const float cby = ay + lh + 2.0f * dpi;
+            const ImVec2 ca(mx0, cby), cb(mx0 + mw, cby + corrBarH);
+            dl->AddRectFilled(ca, cb, col32(p.vuOff));
+            const float midX = mx0 + mw * 0.5f;
+            const float valX = mx0 + mw * (0.5f + 0.5f * corr);
+            const ImU32 corrCol = corr < -0.2f ? col32(p.vuHigh) : (corr < 0.2f ? col32(p.vuMid) : col32(p.vuLow));
+            dl->AddRectFilled(ImVec2(std::min(midX, valX), cby), ImVec2(std::max(midX, valX), cby + corrBarH), corrCol);
+            dl->AddLine(ImVec2(midX, cby - dpi), ImVec2(midX, cby + corrBarH + dpi), col32(p.text));
+            dl->AddRect(ca, cb, col32(p.border));
+
+            // Metryki RMS / Peak / Crest.
+            const float ty = cby + corrBarH + 5.0f * dpi;
+            char rl[16], rr[16], pl[16], pr[16];
+            toDbStr(rmsL, rl);
+            toDbStr(rmsR, rr);
+            toDbStr(peakL, pl);
+            toDbStr(peakR, pr);
+            char line1[96], line2[96];
+            std::snprintf(line1, sizeof line1, "RMS   L: %s   R: %s", rl, rr);
+            std::snprintf(line2, sizeof line2, "Peak  L: %s   R: %s", pl, pr);
+            clippedText(dl, mx0, mx0 + mw, ty, col32(p.text), line1);
+            if (ty + lh + 2.0f * dpi < ay + ah)
+                clippedText(dl, mx0, mx0 + mw, ty + lh + 2.0f * dpi, col32(p.textDim), line2);
+        }
     }
     ImGui::End();
 }

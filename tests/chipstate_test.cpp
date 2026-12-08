@@ -310,6 +310,31 @@ TEST_CASE("chipstate: YM2151 - KC/KF, glosnosc nosnych, key-off")
     CHECK(p.at(3, 0).note == chipstate::kNoteOff);
 }
 
+TEST_CASE("chipstate: YM2151 - wibrato przez granice KC+KF (0..1 tick) nie tworzy falszywych nut")
+{
+    Vgm v;
+    v.clock(3, 3579545);
+    v.ym2151(0x20, 0xC0 | 4);
+    v.ym2151(0x28, 0x55).ym2151(0x30, 0x04);          // F-5 (77) + 1/64 poltonu
+    v.ym2151(0x08, 0x78);
+    v.wait(735);
+    // Wiersz 1: przejscie w dol przez granice KC (0 tickow miedzy KC a KF): 77.016 -> 76.984 (nadal F-5 = 77)
+    v.ym2151(0x28, 0x54).ym2151(0x30, 0xFC);
+    v.wait(735);
+    // Wiersz 2: przejscie w gore z 1-tickowym busy-waitem miedzy KC a KF: 76.984 -> 77.016 (nadal F-5 = 77)
+    v.ym2151(0x28, 0x55).wait(1).ym2151(0x30, 0x04);
+    v.wait(734);
+    // Wiersz 3: prawdziwe portamento o polton w dol (E-5 = 76)
+    v.ym2151(0x28, 0x54).ym2151(0x30, 0x00);
+    v.wait(735);
+    const Pattern p = build(v.bytes());
+    REQUIRE(p.channels.size() == 8);
+    CHECK(p.at(0, 0).note == 77);
+    CHECK(p.at(1, 0).note == chipstate::kNoteNone);
+    CHECK(p.at(2, 0).note == chipstate::kNoteNone);
+    CHECK(p.at(3, 0).note == 76);
+}
+
 TEST_CASE("chipstate: OKIM6295 - start/stop/koniec probki z tabeli fraz ROM")
 {
     // ROM: 8 B na fraze. Fraza 1: 0x000400..0x0004FF => 2*(0x100) = 512 nibbli; zegar 1 MHz, pin7=0 => /165.

@@ -3,6 +3,34 @@
 Format: [Keep a Changelog](https://keepachangelog.com/). Versioning: [Semantic Versioning](https://semver.org/).
 Pre-release suffixes (`-rc1`) are stored in `VGMPLAY_VERSION_SUFFIX` in `CMakeLists.txt`.
 
+## [1.3.0] - 2026-12-08
+
+### Added
+- **YM2151 core selector (`MAME` / `Nuked OPM`)** in Settings (`F10`), switching live without restart;
+  channel oscilloscope copies automatically stay on the lightweight `MAME` core so `Nuked OPM` plays smoothly
+  on the main audio output without CPU underruns.
+- **Warm analog output filter (`LPF`)** (`F10 -> Warm filter (analog)` and a dedicated hi-fi `● LPF` LED toggle
+  button in the Transport panel): `+4 dB` low-shelf below 180 Hz + `7.5 kHz` 1st-order analog RC low-pass
+  (persisted in `settings.json` as `playback.analogFilter`).
+- **Master analyzer mode switcher** in the bottom panel (`Scope` / `VU` / `Spectrum` / `Signal`) with
+  24/32-band logarithmic FFT spectrum analyzer, horizontal segmented VU meters with dB scale, and Lissajous
+  vectorscope with phase correlation and RMS/Peak readouts; selected mode persists in `settings.json` (`ui.masterScopeView`).
+- **Compact Transport cockpit**: wrapped track title, transport buttons, track time, metadata summary, and quick
+  controls (`● LPF`, `F10`, loop count, `EN/JP`, `F12`) on the left, auto-gain mono/stereo Lissajous vectorscope
+  in the center, full-height FFT spectrum analyzer on the right, and a vertical mixer-style volume fader along
+  the left edge of the channel oscilloscopes.
+- **3-column `INFO GD3` panel** in Compact layout (widened `Info`, slightly narrowed bottom analyzer) and larger,
+  full-width playlist selector bar and button grid.
+
+### Fixed
+- **YM2151 pattern decoder**: coalesced split `KC` + `KF` register writes (0–1 tick hardware busy-wait gap) via a
+  4-tick settle window so pitch vibrato crossing a semitone boundary no longer emits phantom notes on silent or
+  sustaining channels.
+- **Playlist & folder browser scrolling**: reduced mouse-wheel step from 3 rows to 1 row with floating-point
+  target smoothing (`exp(-dt * 10)`).
+- **Font-independent Compact panel geometry**: changing `Font: Playlist` or other panel font scales no longer
+  resizes the top bar or shifts playlist column dividers.
+
 ## [1.2.0] - 2026-12-07
 
 ### Added

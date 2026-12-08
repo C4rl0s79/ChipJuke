@@ -60,11 +60,14 @@ struct SetEndBehavior { NonLoopEnd value = NonLoopEnd::Stop; };
 // ScopeBlock::extra*. enabled=false (domyslnie): extraStreamCount = 0, brak dodatkowego kosztu CPU.
 // UI wlacza, gdy widok oscyloskopow kanalow jest widoczny.
 struct SetChannelScopes { bool enabled = false; };
+struct SetCores { std::vector<CoreChoice> cores; };
+struct SetWarmFilter { bool enabled = false; };
 } // namespace cmd
 
 using Command = std::variant<cmd::Load, cmd::Play, cmd::Pause, cmd::Stop, cmd::Seek,
                              cmd::SetLoopCount, cmd::SetFade, cmd::SetVolume, cmd::SetMute,
-                             cmd::SetSolo, cmd::SetEndBehavior, cmd::SetChannelScopes>;
+                             cmd::SetSolo, cmd::SetEndBehavior, cmd::SetChannelScopes,
+                             cmd::SetCores, cmd::SetWarmFilter>;
 
 // ---------------- Zdarzenia (silnik -> UI) ----------------
 // Tworzone poza sciezka audio (Load/koniec/blad); moga alokowac.

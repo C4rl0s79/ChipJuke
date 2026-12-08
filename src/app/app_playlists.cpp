@@ -122,6 +122,8 @@ void AppController::applyRuntimeSettings(const settings::Settings& old, bool ini
     if (initial || n.playback.loopCount != old.playback.loopCount) send(engine::cmd::SetLoopCount{n.playback.loopCount});
     if (initial || n.playback.fadeMs != old.playback.fadeMs) send(engine::cmd::SetFade{n.playback.fadeMs});
     if (initial || n.playback.nonLoopEnd != old.playback.nonLoopEnd) send(engine::cmd::SetEndBehavior{n.playback.nonLoopEnd});
+    if (initial || n.playback.cores != old.playback.cores) send(engine::cmd::SetCores{n.playback.cores});
+    if (initial || n.playback.warmFilter != old.playback.warmFilter) send(engine::cmd::SetWarmFilter{n.playback.warmFilter});
     if (initial || n.playback.volume != old.playback.volume) {
         volume_ = std::clamp(n.playback.volume, 0.0f, 1.0f);
         view_.volume = volume_;

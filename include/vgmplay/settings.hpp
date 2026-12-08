@@ -41,6 +41,8 @@ enum class Repeat : std::uint8_t { Off = 0, One = 1, All = 2 };
 // wzorzec na cala szerokosc z 2-rzedowymi oscyloskopami par kanalow, Info obok dolnego oscyloskopu).
 // JSON: "classic"|"compact".
 enum class UiLayout : std::uint8_t { Classic = 0, Compact = 1 };
+// Tryb dolnego panelu master (oscyloskop / VU / widmo / analiza sygnalu). JSON: "oscilloscope"|"vu"|"spectrum"|"signal".
+enum class MasterScopeView : std::uint8_t { Oscilloscope = 0, VuMeter = 1, Spectrum = 2, SignalAnalyzer = 3 };
 
 struct AudioSettings {
     // Identyfikator urzadzenia (audio_out::DeviceEntry::id, UTF-8); pusty = domyslne systemowe.
@@ -58,6 +60,7 @@ struct PlaybackSettings {
     NonLoopEnd nonLoopEnd = NonLoopEnd::Stop;
     std::vector<CoreChoice> cores;      // wybor rdzeni; brak = domyslne
     Repeat repeat = Repeat::Off;        // [dodatek E3] zapamietany tryb powtarzania (F6)
+    bool warmFilter = false;            // opcjonalny cieply filtr analogowy (low-shelf + low-pass)
 };
 
 struct UiSettings {
@@ -75,6 +78,7 @@ struct UiSettings {
     // pasek jest widoczny wylacznie przy wlaczonym ustawieniu (takze przy uzyciu pada).
     bool showButtonHints = false;
     UiLayout layout = UiLayout::Classic;
+    MasterScopeView masterScopeView = MasterScopeView::Oscilloscope;
     // Osobna skala czcionki dla kazdego panelu: 0.0 = Auto (1.0 w Classic, 0.67 w Compact), lub 0.50 .. 2.00.
     float fontScaleTransport = 0.0f;
     float fontScalePlaylist = 0.0f;

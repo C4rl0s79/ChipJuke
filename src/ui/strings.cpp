@@ -256,6 +256,12 @@ constexpr Entry kTexts[] = {
     /*SetFolderModeReplace*/ {"replace active", "zastąp aktywną"},
     /*SetFolderModeSeparate*/ {"separate playlists", "osobne playlisty"},
     /*FoldersTipM3u*/ {"Click to load as a separate playlist", "Kliknij, aby załadować jako osobną playlistę"},
+    /*ScopeModeOsc*/ {"Scope", "Oscyloskop"},
+    /*ScopeModeVu*/ {"VU", "VU"},
+    /*ScopeModeSpectrum*/ {"Spectrum", "Widmo"},
+    /*ScopeModeSignal*/ {"Signal", "Sygnał"},
+    /*SetYm2151Core*/ {"YM2151 core", "Rdzeń YM2151"},
+    /*SetWarmFilter*/ {"Warm filter (analog)", "Ciepły filtr (analog)"},
 };
 static_assert(sizeof(kTexts) / sizeof(kTexts[0]) == static_cast<std::size_t>(Str::Count),
               "tablica tekstow musi pokrywac cale enum Str");

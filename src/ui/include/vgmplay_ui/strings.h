@@ -248,6 +248,12 @@ enum class Str {
     SetFolderModeReplace,
     SetFolderModeSeparate,
     FoldersTipM3u,
+    ScopeModeOsc,
+    ScopeModeVu,
+    ScopeModeSpectrum,
+    ScopeModeSignal,
+    SetYm2151Core,
+    SetWarmFilter,
     Count
 };
 

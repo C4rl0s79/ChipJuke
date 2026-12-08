@@ -15,7 +15,7 @@ TEST_CASE("ui layout: CompactLayoutConfig i szerokosc pary kolumn pod jednym osc
     using namespace vgmplay::ui;
     CHECK(CompactLayoutConfig::FONT_SCALE == doctest::Approx(0.67f));
     CHECK(CompactLayoutConfig::SCOPE_HEIGHT_SCALE == doctest::Approx(0.5f));
-    CHECK(CompactLayoutConfig::INFO_WIDTH_SCALE == doctest::Approx(1.5f));
+    CHECK(CompactLayoutConfig::INFO_WIDTH_SCALE == doctest::Approx(2.15f));
     CHECK(CompactLayoutConfig::SCOPE_ROWS == 2);
     CHECK(CompactLayoutConfig::CHANNELS_PER_SCOPE == 2);
 
@@ -72,6 +72,13 @@ TEST_CASE("ui layout: computeCompactGeometry zachowuje proporcje i brak nakladan
         // Pasek statusu pod dolnym pasem, w granicach okna.
         CHECK(g.status.y >= g.scope.y + g.scope.h + gap - 0.5f);
         CHECK(g.status.y + g.status.h + gap == doctest::Approx(sz.h));
+
+        // Zmiana rozmiaru czcionki playlisty NIE zmienia rozmiaru paneli.
+        const CompactWindowGeometry gBig = computeCompactGeometry(sz.w, sz.h, lh, gap, statusH, 0.0f, 1.5f);
+        const CompactWindowGeometry gSmall = computeCompactGeometry(sz.w, sz.h, lh, gap, statusH, 0.0f, 0.5f);
+        CHECK(gBig.transport.h == doctest::Approx(g.transport.h));
+        CHECK(gSmall.transport.h == doctest::Approx(g.transport.h));
+        CHECK(gBig.playlist.h == doctest::Approx(g.playlist.h));
     }
 }
 

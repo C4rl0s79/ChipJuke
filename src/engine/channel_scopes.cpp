@@ -37,6 +37,11 @@ void ChannelScopeBank::bind(std::shared_ptr<const loader::LoadedTrack> track, co
     if (!track || track->raw().empty()) return;
     track_ = std::move(track);
     cfg_ = cfg;
+    // Kopie kanalowe sluza wylacznie do rysowania oscyloskopow/VU (nie trafiaja na wyjscie audio):
+    // pomijamy ciezkie rdzenie Nuked ('NUKE'), zeby 8+ kopii w jednym watku nie powodowalo underrunow.
+    cfg_.cores.erase(std::remove_if(cfg_.cores.begin(), cfg_.cores.end(),
+                                    [](const CoreChoice& c) { return c.coreId == 0x4E554B45u; }),
+                     cfg_.cores.end());
     devices_ = info.layout.devices;
     deviceCount_ = devices_.size();
 

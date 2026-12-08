@@ -147,6 +147,7 @@ constexpr std::array<const char*, 2> kNonLoopEnds = {"stop", "fadeOut"};
 constexpr std::array<const char*, 3> kRepeats = {"off", "one", "all"};
 constexpr std::array<const char*, 3> kScopeBars = {"small", "large", "hidden"};
 constexpr std::array<const char*, 2> kUiLayouts = {"classic", "compact"};
+constexpr std::array<const char*, 4> kMasterScopeViews = {"oscilloscope", "vu", "spectrum", "signal"};
 
 // Nazwa enuma do zapisu (wartosc spoza zakresu -> pierwsza, czyli domyslna).
 template <class E, std::size_t N>
@@ -279,6 +280,7 @@ Result<Settings> fromJson(std::string_view text, std::vector<Warning>* warnings,
             if (getFloat(c, *p, "volume", f)) s.playback.volume = f;
             getEnumByName(c, *p, "nonLoopEnd", kNonLoopEnds, s.playback.nonLoopEnd);
             getEnumByName(c, *p, "repeat", kRepeats, s.playback.repeat);
+            if (bool b = false; getBool(c, *p, "analogFilter", b)) s.playback.warmFilter = b;
             if (auto it = p->find("cores"); it != p->end()) {
                 if (!it->is_array()) c.warn("playback.cores is not an array, ignored");
                 else {
@@ -316,6 +318,7 @@ Result<Settings> fromJson(std::string_view text, std::vector<Warning>* warnings,
             getEnumByName(c, *ui, "trackerView", kTrackerViews, s.ui.trackerView);
             getEnumByName(c, *ui, "scopeBar", kScopeBars, s.ui.scopeBar);
             getEnumByName(c, *ui, "layout", kUiLayouts, s.ui.layout);
+            getEnumByName(c, *ui, "masterScopeView", kMasterScopeViews, s.ui.masterScopeView);
             (void)getBool(c, *ui, "showButtonHints", s.ui.showButtonHints);
             if (getFloat(c, *ui, "fontScaleTransport", f)) s.ui.fontScaleTransport = f;
             if (getFloat(c, *ui, "fontScalePlaylist", f)) s.ui.fontScalePlaylist = f;
@@ -398,6 +401,7 @@ std::string toJson(const Settings& s)
                         {"volume", round3(s.playback.volume)},
                         {"nonLoopEnd", kNonLoopEnds[nl < kNonLoopEnds.size() ? nl : 0]},
                         {"repeat", enumName(kRepeats, s.playback.repeat)},
+                        {"analogFilter", s.playback.warmFilter},
                         {"cores", std::move(cores)}};
 
     root["ui"] = {{"language", s.ui.language == i18n::Language::En ? "en" : "pl"},
@@ -408,6 +412,7 @@ std::string toJson(const Settings& s)
                   {"trackerView", kTrackerViews[static_cast<std::size_t>(s.ui.trackerView) < 2 ? static_cast<std::size_t>(s.ui.trackerView) : 0]},
                   {"scopeBar", enumName(kScopeBars, s.ui.scopeBar)},
                   {"layout", enumName(kUiLayouts, s.ui.layout)},
+                  {"masterScopeView", enumName(kMasterScopeViews, s.ui.masterScopeView)},
                   {"showButtonHints", s.ui.showButtonHints},
                   {"fontScaleTransport", round3(s.ui.fontScaleTransport)},
                   {"fontScalePlaylist", round3(s.ui.fontScalePlaylist)},
