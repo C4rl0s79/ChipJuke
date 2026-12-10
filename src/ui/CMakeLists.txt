@@ -7,6 +7,7 @@ add_library(vgmplay_ui STATIC
     format.cpp
     nav_input.cpp
     pattern_view.cpp
+    piano_roll.cpp
     player_screen.cpp
     scope_buffer.cpp
     strings.cpp

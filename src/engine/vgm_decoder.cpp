@@ -625,11 +625,14 @@ private:
             }
             dd.coreId = mainCore ? mainCore : detail::libDefaultCore(devId);
 
-            if (mainCore != 0 || linkedCore != 0) {
+            if (mainCore != 0 || linkedCore != 0 || devId == DEVID_NES_APU) {
                 const UINT32 id = PLR_DEV_ID(devId, inst);
                 if (plr_->GetDeviceOptions(id, opts) == 0) {
                     if (mainCore) opts.emuCore[0] = mainCore;
                     if (linkedCore) opts.emuCore[1] = linkedCore;
+                    // NES APU: wylacz nieliniowy mikser (bit 1 = OPT_NONLINEAR_MIXER), ktory tlumi Square 1/2
+                    // do ~55% wzgledem Triangle; w trybie liniowym MAME Square 1/2 = 100%, Triangle = 75%.
+                    if (devId == DEVID_NES_APU) opts.coreOpts &= ~0x02u;
                     (void)plr_->SetDeviceOptions(id, opts);
                 }
             }

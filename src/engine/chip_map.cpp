@@ -76,9 +76,9 @@ CorePreference defaultCorePreference(std::uint8_t devId)
     case DEVID_SN76496: return {{FCC_MAME, FCC_MAXM}, {}};
     case DEVID_SAA1099: return {{FCC_MAME, FCC_VBEL}, {}};
     // Jawnie to, co libvgm wybralby domyslnie (pierwszy z listy) - odporne na zmiane kolejnosci.
-    // NES: NSFPlay ma niejasna licencje (audyt, poz. 3); w trybie scislym jest wylaczony i
-    // lista zapasowa daje MAME.
-    case DEVID_NES_APU: return {{FCC_NSFP, FCC_MAME}, {}};
+    // NES: MAME z liniowym mikserem (Square 1/2 = 100%, Triangle = 75%, bez dlawienia kanalow Square);
+    // NSFPlay zostaje jako zapasowy.
+    case DEVID_NES_APU: return {{FCC_MAME, FCC_NSFP}, {}};
     case DEVID_YM2413:  return {{FCC_EMU_, FCC_MAME}, {}};
     case DEVID_YM2151:  return {{FCC_MAME, FCC_NUKE}, {}};
     case DEVID_AY8910:  return {{FCC_EMU_, FCC_MAME}, {}};

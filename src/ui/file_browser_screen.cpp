@@ -55,6 +55,7 @@ Str titleOf(BrowserMode m)
     switch (m) {
     case BrowserMode::AddFiles: return Str::BrwTitleAdd;
     case BrowserMode::AddFolder: return Str::BrwTitleFolder;
+    case BrowserMode::SelectFoldersRoot: return Str::BrwTitleFoldersRoot;
     case BrowserMode::ImportM3u: return Str::BrwTitleImport;
     case BrowserMode::ExportM3u: return Str::BrwTitleExport;
     }
@@ -82,6 +83,7 @@ void PlayerScreen::openPicker(BrowserMode mode, const PlayerView& view, PlayerAc
     switch (mode) {   // mysz / klawiatura: okno systemowe
     case BrowserMode::AddFiles: actions.requestOpenFile(); break;
     case BrowserMode::AddFolder: actions.requestAddFolder(); break;
+    case BrowserMode::SelectFoldersRoot: actions.requestSelectFoldersRoot(); break;
     case BrowserMode::ImportM3u: actions.requestImportM3u(); break;
     case BrowserMode::ExportM3u: actions.requestExportM3u(); break;
     }
@@ -107,6 +109,10 @@ void PlayerScreen::finishBrowser(const BrowserOutcome& out, const PlayerView& vi
     }
     if (!out.paths.empty()) {
         if (out.kind == Kind::AddPaths) actions.addPaths(out.paths);
+        else if (out.kind == Kind::SelectRoot) {
+            actions.setFoldersRoot(out.paths.front());
+            quickDirInit_ = false;
+        }
         else if (out.kind == Kind::Import) actions.importM3uFile(out.paths.front());
         else if (out.kind == Kind::Export) actions.exportM3uFile(out.paths.front());
     }
@@ -169,6 +175,9 @@ std::vector<PlayerScreen::Hint> PlayerScreen::browserHints() const
     case BrowserMode::AddFolder:
         h.push_back({Action::ToggleSolo, Str::HkAddFolder});
         h.push_back({Action::Menu, Str::HkMark});
+        break;
+    case BrowserMode::SelectFoldersRoot:
+        h.push_back({Action::ToggleSolo, Str::HkSelect});
         break;
     case BrowserMode::ExportM3u: h.push_back({Action::ToggleSolo, Str::HkSaveHere}); break;
     case BrowserMode::ImportM3u: break;
@@ -359,6 +368,10 @@ void PlayerScreen::drawBrowser(NavInput& nav, const PlayerView& view, PlayerActi
     case BrowserMode::AddFolder:
         if (flow.button(tr(browser_.markedCount() > 0 ? Str::BrwBtnAddMarked : Str::BrwBtnAddHere),
                         hasHere || browser_.markedCount() > 0))
+            finishBrowser(browser_.useHere(), view, actions);
+        break;
+    case BrowserMode::SelectFoldersRoot:
+        if (flow.button(tr(Str::BrwBtnSelectHere), hasHere))
             finishBrowser(browser_.useHere(), view, actions);
         break;
     case BrowserMode::ExportM3u:

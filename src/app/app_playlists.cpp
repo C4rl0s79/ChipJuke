@@ -12,6 +12,10 @@
 #include <set>
 #include <utility>
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
 namespace vgmplay::app {
 namespace fs = std::filesystem;
 namespace {
@@ -94,10 +98,18 @@ void AppController::loadSettingsAtStart()
 {
     persist_ = !options_.settingsFile.empty();
     if (persist_) {
+        std::error_code ec;
+        const bool existed = std::filesystem::exists(options_.settingsFile, ec) && !ec;
         std::vector<Warning> warnings;
         auto r = settings::loadSettings(options_.settingsFile, &warnings, options_.allowNetworkPaths);
         if (r.ok()) {
             settings_ = std::move(r.value());
+#if defined(_WIN32)
+            if (!existed) {
+                const LANGID lid = GetUserDefaultUILanguage();
+                settings_.ui.language = (PRIMARYLANGID(lid) == LANG_POLISH) ? i18n::Language::Pl : i18n::Language::En;
+            }
+#endif
         } else {
             settingsBlocked_ = true;   // oryginal zostaje (kopia .bad); nie nadpisujemy bez wiedzy uzytkownika
             postNotice(ui::tr(ui::Str::NtSettingsBad),
@@ -123,7 +135,8 @@ void AppController::applyRuntimeSettings(const settings::Settings& old, bool ini
     if (initial || n.playback.fadeMs != old.playback.fadeMs) send(engine::cmd::SetFade{n.playback.fadeMs});
     if (initial || n.playback.nonLoopEnd != old.playback.nonLoopEnd) send(engine::cmd::SetEndBehavior{n.playback.nonLoopEnd});
     if (initial || n.playback.cores != old.playback.cores) send(engine::cmd::SetCores{n.playback.cores});
-    if (initial || n.playback.warmFilter != old.playback.warmFilter) send(engine::cmd::SetWarmFilter{n.playback.warmFilter});
+    if (initial || n.playback.lpfMode != old.playback.lpfMode) send(engine::cmd::SetLpfMode{n.playback.lpfMode});
+    if (initial || n.playback.hpfFilter != old.playback.hpfFilter) send(engine::cmd::SetHpfFilter{n.playback.hpfFilter});
     if (initial || n.playback.volume != old.playback.volume) {
         volume_ = std::clamp(n.playback.volume, 0.0f, 1.0f);
         view_.volume = volume_;
@@ -254,6 +267,25 @@ void AppController::submitPaths(std::vector<fs::path> paths)
 void AppController::submitFolder(const fs::path& folder)
 {
     postInbox([this, folder] { addFolderNow(folder); });
+}
+
+void AppController::submitFoldersRoot(const fs::path& folder)
+{
+    postInbox([this, folder] { setFoldersRoot(folder); });
+}
+
+void AppController::recordRecentFolder(const fs::path& folder)
+{
+    if (folder.empty()) return;
+    postInbox([this, folder] {
+        const bool net = options_.allowNetworkPaths || settings_.library.allowNetworkPaths;
+        if (!ui::isPathAllowed(folder, net) || (!net && ui::isNetworkRedirected(folder))) return;
+        const auto next = ui::pushRecentFolder(settings_.library.recentFolders, u8(folder));
+        if (next != settings_.library.recentFolders) {
+            settings_.library.recentFolders = next;
+            markSettingsDirty();
+        }
+    });
 }
 
 void AppController::submitImportM3u(const fs::path& file)
@@ -427,6 +459,7 @@ void AppController::loadCursor(bool autoplay)
     const playlist::Playlist& l = model_.playlist(model_.activeIndex());
     if (l.cursor < 0 || static_cast<std::size_t>(l.cursor) >= l.entries.size()) return;
     const playlist::Entry& e = l.entries[static_cast<std::size_t>(l.cursor)];
+    playbackSource_ = ui::PlaybackSource::Playlist;
     restore_.reset();
     restoreActive_ = false;
     loadFileEx(e.path, autoplay, e.subtrack);
@@ -434,6 +467,29 @@ void AppController::loadCursor(bool autoplay)
 
 void AppController::onTrackEnded()
 {
+    if (playbackSource_ == ui::PlaybackSource::FolderView && !folderViewTracks_.empty() && track_) {
+        if (folderViewCursor_ < 0 || static_cast<std::size_t>(folderViewCursor_) >= folderViewTracks_.size()) return;
+        const auto& curRef = folderViewTracks_[static_cast<std::size_t>(folderViewCursor_)];
+        if (ui::pathKey(curRef.path) != ui::pathKey(track_->path) ||
+            (curRef.explicitSubtrack && curRef.subtrack != track_->subtrack))
+            return;
+        const std::int64_t n = static_cast<std::int64_t>(folderViewTracks_.size());
+        std::int64_t nextIdx = folderViewCursor_;
+        if (repeat_ == playlist::RepeatMode::One) {
+            // ten sam utwor
+        } else if (folderViewCursor_ + 1 < n) {
+            nextIdx = folderViewCursor_ + 1;
+        } else if (repeat_ == playlist::RepeatMode::All) {
+            nextIdx = 0;
+        } else {
+            return;
+        }
+        folderViewCursor_ = nextIdx;
+        const auto& nextRef = folderViewTracks_[static_cast<std::size_t>(nextIdx)];
+        loadFileEx(nextRef.path, true, nextRef.explicitSubtrack ? nextRef.subtrack : loader::kDefaultSubtrack);
+        autoAdvancing_ = true;
+        return;
+    }
     if (!playlistsReady_ || model_.playlistCount() == 0) return;
     const playlist::Playlist& l = model_.playlist(model_.activeIndex());
     // Auto-advance tylko gdy gra biezacy wpis kursora (nie plik spoza playlisty / usuniety wpis).
@@ -445,6 +501,7 @@ void AppController::onTrackEnded()
     if (!r.ok()) return;
     markPlaylistsDirty();
     loadCursor(true);
+    autoAdvancing_ = true;
 }
 
 std::size_t AppController::addEntries(std::size_t list, std::vector<playlist::Entry> entries, bool playIfIdle,
@@ -878,8 +935,93 @@ void AppController::playEntry(std::size_t index)
     loadCursor(true);
 }
 
+void AppController::playFolderTrack(const std::vector<ui::FolderTrackRef>& folderTracks, std::size_t index)
+{
+    if (index >= folderTracks.size()) return;
+    const bool net = options_.allowNetworkPaths || settings_.library.allowNetworkPaths;
+    const ui::FolderTrackRef& target = folderTracks[index];
+    if (!ui::isPathAllowed(target.path, net) || (!net && ui::isNetworkRedirected(target.path))) {
+        postNotice(ui::tr(ui::Str::NtNonVgm), {}, true);
+        return;
+    }
+    playbackSource_ = ui::PlaybackSource::FolderView;
+    folderViewTracks_ = folderTracks;
+    folderViewCursor_ = static_cast<std::int64_t>(index);
+    restore_.reset();
+    restoreActive_ = false;
+    loadFileEx(target.path, true, target.explicitSubtrack ? target.subtrack : loader::kDefaultSubtrack);
+}
+
+void AppController::addSingleTrackToPlaylist(const fs::path& path, std::uint16_t subtrack, bool explicitSubtrack)
+{
+    if (path.empty() || model_.playlistCount() == 0) return;
+    const bool net = options_.allowNetworkPaths || settings_.library.allowNetworkPaths;
+    if (!ui::isPathAllowed(path, net) || (!net && ui::isNetworkRedirected(path))) {
+        postNotice(ui::tr(ui::Str::NtNonVgm), {}, true);
+        return;
+    }
+    const std::size_t list = model_.activeIndex();
+    playlist::Entry e;
+    e.path = path;
+    e.subtrack = subtrack;
+    e.expandable = !explicitSubtrack;   // pojedyncza podsciezka (NSF/MO3/SID): NIE rozwijaj calego pliku
+    if (const ui::TrackDisplay* d = metaStore_.find(path)) {
+        if (d->subtrackCount > 1 && subtrack < d->subtracks.size()) {
+            e.title = d->subtracks[subtrack].title;
+            e.durationMs = d->subtracks[subtrack].durationMs;
+        } else {
+            e.title = !d->trackEn.empty() ? d->trackEn : d->trackJp;
+            e.durationMs = d->durationMs;
+        }
+    }
+    std::vector<playlist::Entry> entries{std::move(e)};
+    deduplicateEntries(entries, &model_.playlist(list));
+    if (entries.empty()) return;
+    const std::size_t added = addEntries(list, std::move(entries), false);
+    if (added > 0) {
+        postNotice(fmt(ui::tr(ui::Str::NtAdded), static_cast<unsigned>(added),
+                       model_.playlist(list).name.c_str()));
+    }
+}
+
+void AppController::requestMetaForPaths(std::vector<fs::path> paths)
+{
+    if (!io_ || paths.empty()) return;
+    std::vector<fs::path> missing;
+    missing.reserve(paths.size());
+    for (fs::path& p : paths) {
+        if (!metaStore_.find(p)) missing.push_back(std::move(p));
+    }
+    if (!missing.empty()) io_->queueMeta(std::move(missing));
+}
+
+void AppController::addFolderAsNewPlaylist(const fs::path& folder)
+{
+    if (folder.empty()) return;
+    const bool net = options_.allowNetworkPaths || settings_.library.allowNetworkPaths;
+    if (!ui::isPathAllowed(folder, net) || (!net && ui::isNetworkRedirected(folder))) {
+        postNotice(ui::tr(ui::Str::NtScanFailed), {}, true);
+        return;
+    }
+    postInbox([this, folder] {
+        addFolderNow(folder, safePlaylistName(folder, "Folder"), false, true, true, true);
+    });
+}
+
 void AppController::playNext()
 {
+    if (playbackSource_ == ui::PlaybackSource::FolderView && !folderViewTracks_.empty()) {
+        const std::int64_t n = static_cast<std::int64_t>(folderViewTracks_.size());
+        std::int64_t nextIdx = folderViewCursor_ + 1;
+        if (nextIdx >= n) {
+            if (repeat_ == playlist::RepeatMode::All) nextIdx = 0;
+            else return;
+        }
+        folderViewCursor_ = nextIdx;
+        const auto& ref = folderViewTracks_[static_cast<std::size_t>(nextIdx)];
+        loadFileEx(ref.path, true, ref.explicitSubtrack ? ref.subtrack : loader::kDefaultSubtrack);
+        return;
+    }
     if (!playlistsReady_) return;
     // Reczne "nastepny": One traktujemy jak Off (inaczej przycisk stalby w miejscu).
     auto r = model_.next(repeat_ == playlist::RepeatMode::All ? playlist::RepeatMode::All : playlist::RepeatMode::Off);
@@ -890,7 +1032,6 @@ void AppController::playNext()
 
 void AppController::playPrevious()
 {
-    if (!playlistsReady_) return;
     const bool deepIn = view_.hasTrack() && view_.sampleRate > 0 &&
                         static_cast<double>(view_.transport.audibleFrame) > kPrevRestartSeconds * view_.sampleRate;
     if (deepIn) {   // dalej niz ~3 s: poczatek biezacego utworu
@@ -898,6 +1039,25 @@ void AppController::playPrevious()
         if (view_.transport.state == engine::TransportState::Ended) play();
         return;
     }
+    if (playbackSource_ == ui::PlaybackSource::FolderView && !folderViewTracks_.empty()) {
+        const std::int64_t n = static_cast<std::int64_t>(folderViewTracks_.size());
+        std::int64_t prevIdx = folderViewCursor_ - 1;
+        if (prevIdx < 0) {
+            if (repeat_ == playlist::RepeatMode::All) prevIdx = n - 1;
+            else if (view_.hasTrack()) {
+                seekToFrame(0);
+                if (view_.transport.state == engine::TransportState::Ended) play();
+                return;
+            } else {
+                return;
+            }
+        }
+        folderViewCursor_ = prevIdx;
+        const auto& ref = folderViewTracks_[static_cast<std::size_t>(prevIdx)];
+        loadFileEx(ref.path, true, ref.explicitSubtrack ? ref.subtrack : loader::kDefaultSubtrack);
+        return;
+    }
+    if (!playlistsReady_) return;
     auto r = model_.previous(repeat_ == playlist::RepeatMode::All ? playlist::RepeatMode::All : playlist::RepeatMode::Off);
     if (r.ok()) {
         markPlaylistsDirty();
@@ -1096,9 +1256,35 @@ void AppController::deletePlaylist(std::size_t index)
     if (model_.removePlaylist(index).ok()) markPlaylistsDirty();
 }
 
+void AppController::clearPlaylist()
+{
+    if (!playlistsReady_ || model_.playlistCount() == 0) return;
+    const std::size_t ai = model_.activeIndex();
+    const std::size_t n = model_.playlist(ai).entries.size();
+    if (n > 0 && model_.remove(ai, 0, n).ok()) markPlaylistsDirty();
+}
+
 void AppController::requestAddFolder()
 {
     if (dialogHandler_) dialogHandler_(DialogRequest::AddFolder);
+}
+
+void AppController::requestSelectFoldersRoot()
+{
+    if (dialogHandler_) dialogHandler_(DialogRequest::SelectFoldersRoot);
+}
+
+void AppController::setFoldersRoot(const fs::path& folder)
+{
+    const bool net = options_.allowNetworkPaths || settings_.library.allowNetworkPaths;
+    if (!folder.empty() && (!ui::isPathAllowed(folder, net) || (!net && ui::isNetworkRedirected(folder)))) {
+        postNotice(ui::tr(ui::Str::NtScanFailed), {}, true);
+        return;
+    }
+    settings_.library.quickFoldersRoot = folder.empty() ? std::string() : u8(folder);
+    if (!folder.empty())
+        settings_.library.recentFolders = ui::pushRecentFolder(settings_.library.recentFolders, settings_.library.quickFoldersRoot);
+    markSettingsDirty();
 }
 
 void AppController::requestImportM3u()

@@ -88,6 +88,8 @@ bool AppController::start()
     auto opened = audio_.open(cfg);
     if (!opened.ok() && !options_.nullAudio) {
         audioError_ = opened.error().message;
+        audioNoOutput_ = true;
+        audioRetryAt_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         cfg.backend = audio_out::Config::Backend::Null; // UI i silnik dzialaja dalej, bez dzwieku
         cfg.deviceId.clear();
         opened = audio_.open(cfg);
@@ -140,6 +142,7 @@ void AppController::loadFile(const std::filesystem::path& path)
 
 void AppController::loadFileEx(const std::filesystem::path& path, bool autoplay, std::uint16_t subtrack)
 {
+    autoAdvancing_ = false;
     if (subtrack != loader::kDefaultSubtrack) pendingDefaultSubtrackPath_.reset();
     {
         std::lock_guard lock(mutex_);
@@ -293,10 +296,40 @@ void AppController::handleDone(Done& d)
     if (!d.result->ok()) {
         if (d.result->error().code == ErrorCode::Cancelled) return;
         pendingDefaultSubtrackPath_.reset();
-        error_ = d.result->error();
-        errorFile_ = fileNameUtf8(d.path);
+        const bool wasAuto = autoAdvancing_;
+        autoAdvancing_ = false;
         restore_.reset();
         restoreActive_ = false;
+        const std::string fname = fileNameUtf8(d.path);
+        if (wasAuto) {
+            ++consecutiveAutoErrors_;
+            char nb[512];
+            std::snprintf(nb, sizeof nb, ui::tr(ui::Str::NtSkippedBroken), fname.c_str());
+            postNotice(nb, {}, true);
+            constexpr unsigned kMaxConsecutiveAutoSkips = 5;
+            if (consecutiveAutoErrors_ < kMaxConsecutiveAutoSkips) {
+                const auto effRepeat = repeat_ == playlist::RepeatMode::One ? playlist::RepeatMode::Off : repeat_;
+                if (playbackSource_ == ui::PlaybackSource::FolderView && !folderViewTracks_.empty()) {
+                    const std::int64_t n = static_cast<std::int64_t>(folderViewTracks_.size());
+                    std::int64_t nextIdx = folderViewCursor_ + 1;
+                    if (nextIdx >= n) nextIdx = (effRepeat == playlist::RepeatMode::All) ? 0 : -1;
+                    if (nextIdx >= 0 && nextIdx < n) {
+                        folderViewCursor_ = nextIdx;
+                        const auto& ref = folderViewTracks_[static_cast<std::size_t>(nextIdx)];
+                        loadFileEx(ref.path, true, ref.explicitSubtrack ? ref.subtrack : loader::kDefaultSubtrack);
+                        autoAdvancing_ = true;
+                        return;
+                    }
+                } else if (playlistsReady_ && model_.playlistCount() > 0 && model_.next(effRepeat).ok()) {
+                    markPlaylistsDirty();
+                    loadCursor(true);
+                    autoAdvancing_ = true;
+                    return;
+                }
+            }
+        }
+        error_ = d.result->error();
+        errorFile_ = fname;
         return; // poprzedni utwor gra dalej
     }
     error_.reset();
@@ -372,6 +405,8 @@ void AppController::handleEvent(const engine::EngineEvent& e)
         if (options_.fakePattern) requestPattern(track_, info_);   // sztuczny wzorzec potrzebuje ukladu kanalow
         mix_.setLayout(info_->layout); // silnik zeruje MUTE/SOLO przy Load
         if (scopesRequested_) sendChannelScopes(true); // stan silnika po Load nie jest gwarantowany
+        consecutiveAutoErrors_ = 0;
+        autoAdvancing_ = false;
         error_.reset();
         errorFile_.clear();
     } else if (std::holds_alternative<engine::evt::TrackEnded>(e)) {
@@ -435,7 +470,7 @@ void AppController::pump()
         const auto r = audio_.reopen();
         if (!r.ok()) audioError_ = r.error().message;
         else if (r.value().sampleRate != view_.sampleRate)
-            audioError_ = "audio device changed sample rate; restart the application";
+            audioError_ = ui::tr(ui::Str::NtAudioRateChanged);
     }
 
     {
@@ -477,6 +512,16 @@ void AppController::pump()
         view_.scan.dirs += pr.directoriesVisited;
     }
     view_.notice = notice_;
+    view_.playbackSource = playbackSource_;
+    if (playbackSource_ == ui::PlaybackSource::FolderView && folderViewCursor_ >= 0 &&
+        static_cast<std::size_t>(folderViewCursor_) < folderViewTracks_.size()) {
+        const auto& ref = folderViewTracks_[static_cast<std::size_t>(folderViewCursor_)];
+        view_.folderViewTrackPath = ref.path;
+        view_.folderViewSubtrack = ref.subtrack;
+    } else {
+        view_.folderViewTrackPath.clear();
+        view_.folderViewSubtrack = 0;
+    }
 
     view_.volume = volume_;
     view_.loading = (latest != handled) || !inflight_.empty();

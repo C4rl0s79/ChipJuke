@@ -12,7 +12,7 @@ namespace {
 
 std::atomic<bool> g_open{false};
 
-enum class Kind { Files, Folder, Import, Export };
+enum class Kind { Files, Folder, FoldersRoot, Import, Export };
 struct Target {
     AppController* controller;
     Kind kind;
@@ -24,6 +24,15 @@ std::filesystem::path toPath(const char* utf8)
     return std::filesystem::path(reinterpret_cast<const char8_t*>(utf8));
 }
 
+const char* defaultLocationFor(const AppController& controller, std::string& storage)
+{
+    storage.clear();
+    const auto& lib = controller.settings().library;
+    if (!lib.recentFolders.empty()) storage = lib.recentFolders.front();
+    else if (!lib.quickFoldersRoot.empty()) storage = lib.quickFoldersRoot;
+    return storage.empty() ? nullptr : storage.c_str();
+}
+
 void SDLCALL onSelected(void* userdata, const char* const* files, int /*filter*/)
 {
     const Target* t = static_cast<const Target*>(userdata);
@@ -31,15 +40,39 @@ void SDLCALL onSelected(void* userdata, const char* const* files, int /*filter*/
         std::fprintf(stderr, "SDL dialog: %s\n", SDL_GetError());
     } else if (files[0]) {
         switch (t->kind) {
-        case Kind::Files:
-        case Kind::Folder: {
+        case Kind::Files: {
             std::vector<std::filesystem::path> paths;
             for (int i = 0; files[i]; ++i) paths.push_back(toPath(files[i]));
+            if (!paths.empty() && paths.front().has_parent_path())
+                t->controller->recordRecentFolder(paths.front().parent_path());
             t->controller->submitPaths(std::move(paths));
             break;
         }
-        case Kind::Import: t->controller->submitImportM3u(toPath(files[0])); break;
-        case Kind::Export: t->controller->submitExportM3u(toPath(files[0]), true);   // systemowe okno potwierdzilo zastapienie break;
+        case Kind::Folder: {
+            std::vector<std::filesystem::path> paths;
+            for (int i = 0; files[i]; ++i) paths.push_back(toPath(files[i]));
+            if (!paths.empty()) t->controller->recordRecentFolder(paths.front());
+            t->controller->submitPaths(std::move(paths));
+            break;
+        }
+        case Kind::FoldersRoot: {
+            const std::filesystem::path dir = toPath(files[0]);
+            t->controller->recordRecentFolder(dir);
+            t->controller->submitFoldersRoot(dir);
+            break;
+        }
+        case Kind::Import: {
+            const std::filesystem::path f = toPath(files[0]);
+            if (f.has_parent_path()) t->controller->recordRecentFolder(f.parent_path());
+            t->controller->submitImportM3u(f);
+            break;
+        }
+        case Kind::Export: {
+            const std::filesystem::path f = toPath(files[0]);
+            if (f.has_parent_path()) t->controller->recordRecentFolder(f.parent_path());
+            t->controller->submitExportM3u(f, true);   // systemowe okno potwierdzilo zastapienie
+            break;
+        }
         }
     }
     g_open.store(false);
@@ -78,8 +111,10 @@ void showOpenFileDialog(SDL_Window* window, AppController& controller)
          "nst;oxm;plm;psm;pt36;ptm;sfx;stk;stp;umx;wow;mdz;s3z;xmz;itz;mptmz;mod.gz;xm.gz;s3m.gz;it.gz;mptm.gz"},
         {"All files", "*"},
     };
+    static std::string defLoc;
     SDL_ShowOpenFileDialog(onSelected, &target, window, filters,
-                           static_cast<int>(sizeof(filters) / sizeof(filters[0])), nullptr, true);
+                           static_cast<int>(sizeof(filters) / sizeof(filters[0])),
+                           defaultLocationFor(controller, defLoc), true);
 }
 
 void showOpenFolderDialog(SDL_Window* window, AppController& controller)
@@ -87,7 +122,19 @@ void showOpenFolderDialog(SDL_Window* window, AppController& controller)
     if (!begin()) return;
     static Target target;
     target = {&controller, Kind::Folder};
-    SDL_ShowOpenFolderDialog(onSelected, &target, window, nullptr, false);
+    static std::string defLoc;
+    SDL_ShowOpenFolderDialog(onSelected, &target, window, defaultLocationFor(controller, defLoc), false);
+}
+
+void showSelectFoldersRootDialog(SDL_Window* window, AppController& controller)
+{
+    if (!begin()) return;
+    static Target target;
+    target = {&controller, Kind::FoldersRoot};
+    static std::string defLoc;
+    defLoc = controller.settings().library.quickFoldersRoot;
+    const char* loc = !defLoc.empty() ? defLoc.c_str() : defaultLocationFor(controller, defLoc);
+    SDL_ShowOpenFolderDialog(onSelected, &target, window, loc, false);
 }
 
 void showImportM3uDialog(SDL_Window* window, AppController& controller)
@@ -99,8 +146,10 @@ void showImportM3uDialog(SDL_Window* window, AppController& controller)
         {"M3U / M3U8", "m3u;m3u8"},
         {"All files", "*"},
     };
+    static std::string defLoc;
     SDL_ShowOpenFileDialog(onSelected, &target, window, filters,
-                           static_cast<int>(sizeof(filters) / sizeof(filters[0])), nullptr, false);
+                           static_cast<int>(sizeof(filters) / sizeof(filters[0])),
+                           defaultLocationFor(controller, defLoc), false);
 }
 
 void showExportM3uDialog(SDL_Window* window, AppController& controller)

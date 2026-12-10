@@ -37,12 +37,14 @@ enum class ScopeBar : std::uint8_t { Small = 0, Large = 1, Hidden = 2 };
 // [dodatek E3] Tryb powtarzania playlisty; wartosci jak playlist::RepeatMode (Off=0, One=1, All=2).
 // JSON: "off"|"one"|"all".
 enum class Repeat : std::uint8_t { Off = 0, One = 1, All = 2 };
-// Uklad glownego okna: Classic (domyslny: Playlista+Info po lewej) lub Compact (Playlista w gornej belce,
-// wzorzec na cala szerokosc z 2-rzedowymi oscyloskopami par kanalow, Info obok dolnego oscyloskopu).
-// JSON: "classic"|"compact".
-enum class UiLayout : std::uint8_t { Classic = 0, Compact = 1 };
-// Tryb dolnego panelu master (oscyloskop / VU / widmo / analiza sygnalu). JSON: "oscilloscope"|"vu"|"spectrum"|"signal".
-enum class MasterScopeView : std::uint8_t { Oscilloscope = 0, VuMeter = 1, Spectrum = 2, SignalAnalyzer = 3 };
+// Uklad glownego okna: Classic (domyslny: Playlista+Info po lewej), Compact (Playlista w gornej belce,
+// wzorzec na cala szerokosc z 2-rzedowymi oscyloskopami par kanalow, Info obok dolnego oscyloskopu)
+// lub PianoRoll (poziome tory nut z kolorowymi kartami kanalow i dolnym teczowym EQ LED).
+// JSON: "classic"|"compact"|"pianoroll".
+enum class UiLayout : std::uint8_t { Classic = 0, Compact = 1, PianoRoll = 2 };
+// Tryb dolnego panelu master (oscyloskop / VU / widmo / analiza sygnalu / teczowy EQ LED).
+// JSON: "oscilloscope"|"vu"|"spectrum"|"signal"|"rainbow_eq".
+enum class MasterScopeView : std::uint8_t { Oscilloscope = 0, VuMeter = 1, Spectrum = 2, SignalAnalyzer = 3, RainbowEq = 4 };
 
 struct AudioSettings {
     // Identyfikator urzadzenia (audio_out::DeviceEntry::id, UTF-8); pusty = domyslne systemowe.
@@ -60,7 +62,8 @@ struct PlaybackSettings {
     NonLoopEnd nonLoopEnd = NonLoopEnd::Stop;
     std::vector<CoreChoice> cores;      // wybor rdzeni; brak = domyslne
     Repeat repeat = Repeat::Off;        // [dodatek E3] zapamietany tryb powtarzania (F6)
-    bool warmFilter = false;            // opcjonalny cieply filtr analogowy (low-shelf + low-pass)
+    LpfMode lpfMode = LpfMode::Off;     // wyjsciowy filtr dolnoprzepustowy: Off / Lo / High
+    bool hpfFilter = false;             // wyjsciowy filtr gornoprzepustowy ~90 Hz (On / Off)
 };
 
 struct UiSettings {

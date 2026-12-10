@@ -4,8 +4,8 @@
 > w `ChipJuke.exe`. Wcześniejsza robocza nazwa to *vgmplay*: ustawienia z `%APPDATA%\vgmplay` są przy pierwszym
 > uruchomieniu przenoszone do `%APPDATA%\ChipJuke`.
 
-ChipJuke to odtwarzacz muzyki chiptune (VGM / VGZ, S98, DRO, GYM, Commodore 64 SID, moduły trackerowe MOD / XM / S3M / IT
-oraz NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) w stylu trackera dla Windows. Wersja 1.1.0.
+ChipJuke to odtwarzacz muzyki chiptune (VGM / VGZ, S98, DRO, GYM, Commodore 64 SID, PlayStation 1 PSF / MINIPSF, moduły trackerowe MOD / XM / S3M / IT
+oraz NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) w stylu trackera dla Windows. Wersja 1.3.0.
 Licencja: GPL-2.0-only. Angielski opis projektu: [README.md](../README.md).
 
 ## Wymagania
@@ -57,8 +57,8 @@ Uszkodzony plik ustawień jest zachowywany jako kopia `.bad`, a program startuje
 
 ## Okno programu
 
-Cztery panele: **Transport** (przyciski, pozycja, głośność), **Wzorzec** (oscyloskopy kanałów, VU i siatka nut),
-**Playlista** i **Info** (GD3 i dane pliku). Między panelami przełączasz Tab / Shift+Tab (pad: RB / LB).
+Cztery panele: **Transport** (przyciski, pozycja, głośność; w układzie Kompaktowym dodatkowo wektoroskop, mini-widmo i szybkie przyciski `LPF`/`F10`/pętla), **Wzorzec** (oscyloskopy kanałów, VU i siatka nut),
+**Playlista i Katalog** (rozdzielona przeglądarka folderów z natychmiastowym odsłuchem utworów katalogu oraz właściwa playlista z prawym kliknięciem „Dodaj do playlisty” i filtrem `Ctrl+F`) oraz **Info** (GD3 i dane pliku). Dolny panel analizatora master pozwala przełączać tryb: **Oscyloskop**, **VU**, **Widmo** i **Sygnał**. Między panelami przełączasz Tab / Shift+Tab (pad: RB / LB). W `F10` możesz wybrać układ **Klasyczny** lub **Kompaktowy** oraz osobną skalę czcionki dla każdego panelu.
 
 Wzorzec pokazuje prawdziwe nuty, instrumenty i głośności odczytane z rejestrów układów dźwiękowych. Nuty są
 dekodowane dla: SN76489, YM2612 (+DAC), YM2151, YM2203, YM2608 (OPNA), YM2610/B (OPNB), YM2413 / VRC7, YM3812/YM3526, Y8950, YMF262, AY8910, Game Boy DMG, HuC6280 (PC Engine), Atari POKEY, Konami SCC (K051649), NES APU/FDS/VRC6/N163/5B/MMC5, SNES S-DSP (SPC),
@@ -127,6 +127,7 @@ Wszystkie przypisania można zmienić w Ustawieniach (F10 → Przypisania...).
 | Góra / Dół, Enter, Delete (Playlista) | wybór, odtwarzanie, usunięcie wpisu (Ctrl+Góra/Dół przenosi) |
 | Lewo / Prawo (Playlista) | inna playlista |
 | Ctrl+O / Ctrl+Shift+O | dodaj pliki / dodaj folder |
+| Ctrl+F | filtruj utwory w katalogu i aktywnej playliście (`Esc` czyści) |
 | Ctrl+I / Ctrl+E | import / eksport M3U |
 | F2 | język interfejsu PL/EN |
 | F3 | pola GD3 angielskie / japońskie |
@@ -160,12 +161,7 @@ Pozycje otwierające okna systemowe (dodawanie plików lub folderu, import/ekspo
 
 ## Ustawienia (F10)
 
-Pętle, wyciszenie na końcu, zachowanie utworów bez pętli, głośność, język interfejsu, język GD3, długość wiersza
-wzorca, powtarzanie, wysokość paska oscyloskopów, **urządzenie audio** (Lewo/Prawo wybiera, A odświeża listę;
-gdy urządzenia brak — używane jest domyślne z komunikatem), **ścieżki sieciowe** (włączenie z potwierdzeniem),
-podpowiedzi przycisków oraz **Przypisania...** (zmiana klawiszy i przycisków pada dla każdej akcji: A — „naciśnij
-przycisk” przez 6 s, Esc lub przytrzymane B przez 1 s anuluje, konflikt → ostrzeżenie i zamiana, X/Del czyści,
-„Przywróć domyślne”). Ustawienia zapamiętują się między uruchomieniami.
+Podzielone na zakładki (**Wszystkie**, **Audio**, **Wygląd**, **Biblioteka**, przełączane kliknięciem lub `LB`/`RB`): pętle, wyciszenie na końcu, zachowanie utworów bez pętli, głośność, **rdzeń YM2151** (`MAME` / `Nuked OPM`), **ciepły filtr analogowy (`LPF`)**, język interfejsu, język GD3, długość wiersza wzorca, **układ okna** (Klasyczny / Kompaktowy), skala czcionek paneli, **folder główny biblioteki** (wybierany oknem wyboru folderu lub przeglądarką pada), **urządzenie audio** (Lewo/Prawo wybiera, A odświeża listę; gdy urządzenia brak — używane jest domyślne z komunikatem i automatycznym ponawianiem), **ścieżki sieciowe** (włączenie z potwierdzeniem), podpowiedzi przycisków oraz **Przypisania...**. Ustawienia zapamiętują się między uruchomieniami.
 
 ## Ścieżki sieciowe
 
@@ -191,10 +187,9 @@ na litery dysków używane z programem.
 - „Brak nut” przy grającym kanale to zwykle wybrzmiewanie po zwolnieniu klawisza (długi release instrumentu) —
   wzorzec tego nie pokazuje.
 - Przełączania urządzenia WASAPI i podłączania pada w trakcie pracy nie testowano automatycznie na prawdziwym
-  sprzęcie. Gdy dźwięk nie otworzy się już przy starcie, program ponawia próbę dopiero po zmianie urządzenia.
+  sprzęcie.
 - W wąskim oknie fokus pada może stanąć na ukrytym przycisku paska wzorca.
-- W oknach usuwania domyślnie zaznaczone jest „Tak”.
-- Otwieraj wyłącznie zaufane pliki VGM/VGZ. Parser jest utwardzony i fuzzowany, ale to wersja kandydująca.
+- Otwieraj wyłącznie zaufane pliki VGM/VGZ. Parser jest utwardzony i fuzzowany.
 - Część rdzeni libvgm ma niejasną licencję upstream (zob. `licenses\libvgm-audit.md`).
 
 ## Licencje i kod źródłowy

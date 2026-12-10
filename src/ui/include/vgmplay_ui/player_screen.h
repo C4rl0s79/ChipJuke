@@ -34,7 +34,7 @@ struct FrameInfo {
 enum class ScopeStrip { Small, Large, Hidden };
 
 // Tryb dolnego panelu analizy sygnalu master.
-enum class MasterScopeMode : std::uint8_t { Oscilloscope, VuMeter, Spectrum, SignalAnalyzer };
+enum class MasterScopeMode : std::uint8_t { Oscilloscope, VuMeter, Spectrum, SignalAnalyzer, RainbowEq };
 
 class PlayerScreen {
 public:
@@ -45,7 +45,7 @@ public:
     bool wantsAnimation(const PlayerView& view) const;
 
     // --- Playlista / okna (E2); akcesory glownie dla testow ---
-    enum class DlgKind { None, NewList, RenameList, DeleteList, DeleteEntry, EntryMenu, Report, NetworkConfirm, SetFoldersRoot };
+    enum class DlgKind { None, NewList, RenameList, DeleteList, ClearList, SelectPlaylist, DeleteEntry, EntryMenu, FolderMenu, FolderTrackMenu, Report, NetworkConfirm, SetFoldersRoot };
     DlgKind dialog() const { return dlg_.kind; }
     bool settingsOpen() const { return settingsOpen_; }
     void openSettings() { settingsOpen_ = true; setSel_ = 0; needDeviceRefresh_ = true; }
@@ -147,7 +147,7 @@ private:
     // Confirm / klik w wierszu ustawien: jak changeSetting, ale wiersz "Sciezki sieciowe" przy WLACZANIU
     // otwiera dialog potwierdzenia (wylaczanie bez potwierdzenia). Left/Right/kolko nigdy nie wlacza.
     void activateSetting(int row, int dir, const PlayerView& view, PlayerActions& actions);
-    void openDialog(DlgKind k, std::size_t index = 0, std::string text = {});
+    void openDialog(DlgKind k, std::size_t index = 0, std::string text = {}, std::optional<ImVec2> anchor = std::nullopt);
     void closeDialog();
     void confirmDialog(const PlayerView& view, PlayerActions& actions);
     [[nodiscard]] bool jp(const PlayerView& v) const
@@ -159,8 +159,13 @@ private:
     void drawInfo(NavInput& nav, const PlayerView& view, PlayerActions& actions, float x, float y, float w, float h);
     void drawQuickFolders(NavInput& nav, const PlayerView& view, PlayerActions& actions, float x, float y, float w, float h);
     void loadQuickFolders(const std::filesystem::path& dir, const PlayerView& view);
+    void requestFolderTracks(const std::filesystem::path& dir, const PlayerView& view);
+    void pollFolderTracks();
+    void drawFolderTracks(NavInput& nav, const PlayerView& view, PlayerActions& actions, float x, float y, float w, float h);
     void drawTracker(NavInput& nav, const PlayerView& view, PlayerActions& actions, float x, float y,
                      float w, float h);
+    void drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerActions& actions, float x, float y,
+                       float w, float h);
     void drawChannelToolbar(NavInput& nav, const PlayerView& view, PlayerActions& actions, float x, float y,
                             float w, float h, bool focused);
     void updateMeters(const PlayerView& view, float dtSeconds);
@@ -175,6 +180,7 @@ private:
         std::string text;
         bool focusText = false;
         int age = 0;
+        std::optional<ImVec2> anchor;   // pozycja kursora dla menu kontekstowego (nullopt = wysrodkowane)
     };
     Dialog dlg_;
     FocusGrid tGrid_{1, 0}, pGrid_{2, 0}, kGrid_{1, 0};
@@ -197,6 +203,8 @@ private:
     bool bindSynced_ = false;
     bool settingsOpen_ = false;
     int setSel_ = 0;
+    int setTab_ = 0;      // 0 = Wszystkie, 1 = Audio, 2 = Wyglad, 3 = Biblioteka
+    int setScroll_ = 0;
     std::uint64_t seenNotice_ = 0;
     long long plSel_ = 0;
     long long plLastSel_ = -1;
@@ -227,6 +235,10 @@ private:
     float trackerW_ = 0.0f, sideW_ = 0.0f;
     float infoScrollPx_ = 0.0f;                // [E4] przewijanie Info w pikselach (wiersze zawijane)
     float colScroll_ = 0.0f;                   // [E4] wspolne poziome przesuniecie kolumn kanalow (px)
+    float pianoScrollPx_ = 0.0f;               // pionowe przewijanie torow Piano Roll dla utworow wielokanalowych
+    struct PitchRange { std::int16_t minNote = 48; std::int16_t maxNote = 72; };
+    const chipstate::Pattern* pianoRangePat_ = nullptr;
+    std::vector<PitchRange> pianoRanges_;      // staly zakres wysokosci nut per kolumna wzorca (brak skakania gora-dol)
     int lastRevealChan_ = -1;
     bool chanFullyVisible_ = true;
     float colWidthPx_ = 0.0f;
@@ -260,11 +272,31 @@ private:
     };
     std::filesystem::path quickDir_;
     std::filesystem::path quickLoadedDir_;
+    std::string lastQuickFoldersRoot_;
     bool quickDirInit_ = false;
     std::vector<QuickFolderItem> quickItems_;
     int quickScroll_ = 0;
     float quickScrollTarget_ = 0.0f;
     float quickScrollSmooth_ = 0.0f;
+
+    // Przegladarka utworow wybranego katalogu (asynchroniczne listowanie przez DirectoryLister).
+    DirectoryLister folderTracksLister_;
+    std::filesystem::path selectedFolderDir_;
+    std::vector<BrowserEntry> folderTrackEntries_;
+    std::vector<FolderTrackRef> folderDisplayTracks_;
+    bool folderTracksLoading_ = false;
+    bool folderTracksNeedMeta_ = false;
+    long long folderTrackSel_ = 0;
+    int folderTrackScroll_ = 0;
+    float folderTrackScrollTarget_ = 0.0f;
+    float folderTrackScrollSmooth_ = 0.0f;
+    std::filesystem::path ctxPath_;
+    std::uint16_t ctxSubtrack_ = 0;
+    bool ctxExplicitSubtrack_ = false;
+    bool classicShowFolders_ = false;
+    bool plFilterOpen_ = false;
+    bool plFilterFocus_ = false;
+    char plFilterBuf_[128] = {};
 };
 
 } // namespace vgmplay::ui

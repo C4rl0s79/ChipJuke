@@ -85,4 +85,77 @@ struct CompactWindowGeometry {
     return g;
 }
 
+// Geometria ukladu Piano Roll (UiLayout::PianoRoll): gorny pasek Transport+Playlista,
+// w srodku pelnoszerokosciowe tory nut (z automatycznym podzialem na 2 polowy dla wielu kanalow),
+// na dole pelnoszerokosciowy panel EQ / Scope.
+[[nodiscard]] inline CompactWindowGeometry computePianoRollGeometry(float W, float H, float lh, float gap,
+                                                                    float statusH, float hintSpace) noexcept
+{
+    CompactWindowGeometry g{};
+    const float compactLh = lh * CompactLayoutConfig::FONT_SCALE;
+    const float minForLines = (compactLh + 4.0f) + 9.0f * (compactLh + 2.0f) + 6.0f;
+    const float topBarH = std::clamp(std::max(H * 0.20f, minForLines), lh * 9.5f, H * 0.28f);
+    const float innerW = std::max(1.0f, W - 3.0f * gap);
+    const float minTransportW = std::min(innerW * 0.50f, lh * 26.0f);
+    const float transportW = std::clamp(innerW * (1.0f - CompactLayoutConfig::TOP_BAR_PLAYLIST_SHARE),
+                                        minTransportW, innerW * 0.55f);
+    const float playlistW = std::max(1.0f, innerW - transportW);
+    g.transport = {gap, gap, transportW, topBarH};
+    g.playlist = {gap + transportW + gap, gap, playlistW, topBarH};
+
+    const float bodyY = topBarH + 2.0f * gap;
+    const float bodyH = std::max(1.0f, H - bodyY - statusH - 2.0f * gap - hintSpace);
+    const float eqH = std::clamp(H * 0.16f, lh * 4.5f, std::min(lh * 9.5f, bodyH * 0.32f));
+    const float trackerH = std::max(1.0f, bodyH - eqH - gap);
+    const float fullW = std::max(1.0f, W - 2.0f * gap);
+
+    g.tracker = {gap, bodyY, fullW, trackerH};
+    g.info = {0.0f, 0.0f, 0.0f, 0.0f};
+    g.scope = {gap, bodyY + trackerH + gap, fullW, eqH};
+    g.status = {gap, H - statusH - gap - hintSpace, fullW, statusH};
+    return g;
+}
+
+// Parametry podzialu torow Piano Roll na 1 lub 2 kolumny obok siebie (dla utworow wielokanalowych).
+struct PianoRollGrid {
+    int columns = 1;           // 1 = cala szerokosc, 2 = podzial okna na lewa i prawa polowe
+    int leftCount = 0;         // liczba kanalow w lewej kolumnie
+    int rightCount = 0;        // liczba kanalow w prawej kolumnie
+    int rowsPerCol = 0;        // max(leftCount, rightCount)
+    float colW = 0.0f;         // szerokosc pojedynczej kolumny
+    float colGap = 0.0f;       // odstep miedzy kolumnami (gdy columns == 2)
+    float cardW = 0.0f;        // szerokosc kolorowej karty kanalu po lewej stronie toru
+    float laneH = 0.0f;        // wysokosc jednego toru
+    float rowGap = 0.0f;       // odstep pionowy miedzy torami
+    float totalContentH = 0.0f;
+    bool scrollable = false;
+};
+
+[[nodiscard]] inline PianoRollGrid computePianoRollGrid(int channelCount, float areaW, float areaH, float dpi) noexcept
+{
+    PianoRollGrid gr{};
+    if (channelCount <= 0 || areaW <= 1.0f || areaH <= 1.0f) return gr;
+    const float safeDpi = std::max(0.5f, dpi);
+    const float minSplitW = 540.0f * safeDpi;
+    const float splitThresholdH = 54.0f * safeDpi;
+    const float singleLaneEst = areaH / static_cast<float>(channelCount);
+
+    gr.columns = (channelCount > 1 && areaW >= minSplitW && (channelCount > 8 || singleLaneEst < splitThresholdH)) ? 2 : 1;
+    gr.leftCount = (gr.columns == 2) ? (channelCount + 1) / 2 : channelCount;
+    gr.rightCount = channelCount - gr.leftCount;
+    gr.rowsPerCol = gr.leftCount;
+    gr.colGap = (gr.columns == 2) ? std::max(8.0f, 10.0f * safeDpi) : 0.0f;
+    gr.colW = std::max(1.0f, (areaW - gr.colGap) / static_cast<float>(gr.columns));
+    gr.rowGap = std::max(3.0f, 4.0f * safeDpi);
+    const float minLaneH = 34.0f * safeDpi;
+    const float fitLaneH = (areaH - gr.rowGap * static_cast<float>(std::max(0, gr.rowsPerCol - 1))) /
+                           static_cast<float>(std::max(1, gr.rowsPerCol));
+    gr.laneH = std::max(minLaneH, fitLaneH);
+    gr.totalContentH = static_cast<float>(gr.rowsPerCol) * gr.laneH +
+                       static_cast<float>(std::max(0, gr.rowsPerCol - 1)) * gr.rowGap;
+    gr.scrollable = gr.totalContentH > areaH + 0.5f;
+    gr.cardW = std::clamp(gr.colW * (gr.columns == 2 ? 0.24f : 0.16f), 84.0f * safeDpi, 165.0f * safeDpi);
+    return gr;
+}
+
 } // namespace vgmplay::ui

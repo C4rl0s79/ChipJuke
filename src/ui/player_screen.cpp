@@ -176,6 +176,36 @@ bool isCompactLayout(const PlayerView& view) noexcept
     return view.settings && view.settings->ui.layout == settings::UiLayout::Compact;
 }
 
+bool isPianoRollLayout(const PlayerView& view) noexcept
+{
+    return view.settings && view.settings->ui.layout == settings::UiLayout::PianoRoll;
+}
+
+ImVec4 rainbowEqColor(float t) noexcept
+{
+    // Teczowy gradient LED: fiolet -> magenta -> roz/czerwien -> pomarancz -> zolty -> jasna zielen.
+    struct Stop { float pos; float r, g, b; };
+    static constexpr Stop kStops[] = {
+        {0.00f, 0.48f, 0.29f, 1.00f}, // #7B4BFF
+        {0.22f, 0.84f, 0.23f, 0.98f}, // #D63AF9
+        {0.45f, 1.00f, 0.23f, 0.42f}, // #FF3B6B
+        {0.65f, 1.00f, 0.55f, 0.17f}, // #FF8C2B
+        {0.82f, 1.00f, 0.88f, 0.21f}, // #FFE135
+        {1.00f, 0.44f, 0.88f, 0.29f}, // #70E04B
+    };
+    const float u = std::clamp(t, 0.0f, 1.0f);
+    for (std::size_t i = 1; i < sizeof(kStops) / sizeof(kStops[0]); ++i) {
+        if (u <= kStops[i].pos) {
+            const float span = std::max(0.0001f, kStops[i].pos - kStops[i - 1].pos);
+            const float f = (u - kStops[i - 1].pos) / span;
+            return ImVec4(kStops[i - 1].r + (kStops[i].r - kStops[i - 1].r) * f,
+                          kStops[i - 1].g + (kStops[i].g - kStops[i - 1].g) * f,
+                          kStops[i - 1].b + (kStops[i].b - kStops[i - 1].b) * f, 1.0f);
+        }
+    }
+    return ImVec4(0.44f, 0.88f, 0.29f, 1.0f);
+}
+
 float effectivePanelFontScale(float overrideScale, bool compact, float compactDefault = CompactLayoutConfig::FONT_SCALE) noexcept
 {
     if (overrideScale > 0.0f) return overrideScale;
@@ -333,10 +363,11 @@ void drawVectorscope(ImDrawList* dl, ImVec2 a, ImVec2 b, bool have,
 bool PlayerScreen::wantsAnimation(const PlayerView& v) const
 {
     const bool scrollAnim = std::fabs(plScrollSmooth_ - plScrollTarget_) > 0.005f ||
-                            std::fabs(quickScrollSmooth_ - quickScrollTarget_) > 0.005f;
+                            std::fabs(quickScrollSmooth_ - quickScrollTarget_) > 0.005f ||
+                            std::fabs(folderTrackScrollSmooth_ - folderTrackScrollTarget_) > 0.005f;
     return v.transport.state == TransportState::Playing || v.transport.state == TransportState::Loading ||
            v.loading || v.scan.active || v.playlistsLoading || dragging_ || seekDrag_ || volumeDrag_ || seekHold_ > 0 || vu_.active() ||
-           scrollAnim || (browser_.isOpen() && browser_.loading());
+           scrollAnim || folderTracksLoading_ || (browser_.isOpen() && browser_.loading());
 }
 
 void PlayerScreen::applyTransport(const NavEvent& ev, const PlayerView& view, PlayerActions& actions)
@@ -501,6 +532,7 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
     }
     pollCapture(nav, view, actions);
     browser_.tick();
+    pollFolderTracks();
     for (const NavEvent& ev : nav.events()) {
         const bool modalBefore = modalOpen();
         apply(ev, nav.focus(), view, actions);
@@ -511,8 +543,15 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
     if (seekHold_ > 0) --seekHold_;
 
     const ImGuiIO& io = ImGui::GetIO();
+    if (!modalOpen() && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+        plFilterOpen_ = true;
+        plFilterFocus_ = true;
+        nav.setFocus(Panel::Playlist);
+    }
     updateMeters(view, std::clamp(io.DeltaTime, 0.0f, 0.1f));
-    actions.setChannelScopesVisible(view.hasTrack() && strip_ != ScopeStrip::Hidden); // pasek oscyloskopow i VU kanalow
+    const bool pianoRoll = isPianoRollLayout(view);
+    if (pianoRoll && nav.focus() == Panel::Info) nav.setFocus(Panel::Tracker);
+    actions.setChannelScopesVisible(view.hasTrack() && (pianoRoll || strip_ != ScopeStrip::Hidden)); // pasek oscyloskopow i VU kanalow
     const float W = io.DisplaySize.x;
     const float H = io.DisplaySize.y;
     const float lh = ImGui::GetTextLineHeight();
@@ -530,8 +569,9 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
     // [E4] panele Playlista i Info ~70% dawnej szerokosci (wiecej miejsca dla wzorca), z rozsadnym minimum.
     const float leftW = std::clamp(W * 0.32f * kSidePanelScale, lh * 11.0f, lh * 21.0f);
     const float plFontOverride = view.settings ? view.settings->ui.fontScalePlaylist : 0.0f;
-    const CompactWindowGeometry cg = compact ? computeCompactGeometry(W, H, lh, gap, statusH, hintSpace, plFontOverride)
-                                             : CompactWindowGeometry{};
+    const CompactWindowGeometry cg = pianoRoll ? computePianoRollGeometry(W, H, lh, gap, statusH, hintSpace)
+                                               : (compact ? computeCompactGeometry(W, H, lh, gap, statusH, hintSpace, plFontOverride)
+                                                          : CompactWindowGeometry{});
     sideW_ = compact ? cg.info.w : leftW;
     const float rightX = leftW + 2 * gap;
     const float rightW = W - rightX - gap;
@@ -559,7 +599,15 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
         mio.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
         mio.MouseWheel = 0.0f;
     }
-    if (compact) {
+    if (pianoRoll) {
+        drawTransport(nav, view, actions, cg.transport.x, cg.transport.y, cg.transport.w, cg.transport.h);
+        drawPlaylist(nav, view, actions, cg.playlist.x, cg.playlist.y, cg.playlist.w, cg.playlist.h);
+        drawPianoRoll(nav, view, actions, cg.tracker.x, cg.tracker.y, cg.tracker.w, cg.tracker.h);
+        drawScope(view, actions, cg.scope.x, cg.scope.y, cg.scope.w, cg.scope.h);
+        drawStatus(view, actions, cg.status.x, cg.status.y, cg.status.w, cg.status.h);
+        if (diag_) drawDiagnostics(view, info, cg.tracker.x + cg.tracker.w - std::min(cg.tracker.w, lh * 30.0f),
+                                   cg.tracker.y, std::min(cg.tracker.w, lh * 30.0f));
+    } else if (compact) {
         drawTransport(nav, view, actions, cg.transport.x, cg.transport.y, cg.transport.w, cg.transport.h);
         drawPlaylist(nav, view, actions, cg.playlist.x, cg.playlist.y, cg.playlist.w, cg.playlist.h);
         drawTracker(nav, view, actions, cg.tracker.x, cg.tracker.y, cg.tracker.w, cg.tracker.h);
@@ -630,7 +678,7 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
 {
     const Palette& p = palette();
     if (!beginPanel("##transport", x, y, w, h)) { ImGui::End(); return; }
-    const bool compact = isCompactLayout(view);
+    const bool compact = isCompactLayout(view) || isPianoRollLayout(view);
     const float trScale = effectivePanelFontScale(view.settings ? view.settings->ui.fontScaleTransport : 0.0f,
                                                   false, 1.0f);
     ScopedFontScale fontGuard(std::fabs(trScale - 1.0f) > 0.005f, trScale);
@@ -845,47 +893,95 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
             }
         }
 
-        // Szybkie przyciski na dole lewej kolumny: [● LPF] [F10] [Petla] [EN/JP] [F12]
+        // Szybkie przyciski na dole lewej kolumny: [● HPF] [●● LPF] [F10] [Petla] [EN/JP] [F12]
         if (qBtnY >= by + bs + 2.0f * dpi) {
-            auto quickBtn = [&](float x0, float x1, const std::string& lbl, bool active, const char* tip, bool led = false) {
+            // Styl przyciskow vintage hi-fi (szczotkowana faza + diody LED stanu).
+            auto hifiBtn = [&](float x0, float x1, const std::string& lbl, int ledCount, int ledState,
+                               const char* tip) {
+                // ledState: 0 = off, 1 = green (ON / LO), 2 = amber (HIGH)
                 const ImVec2 qa(x0, qBtnY), qb(x1, areaY1);
                 const bool hov = ImGui::IsMouseHoveringRect(qa, qb);
-                dl->AddRectFilled(qa, qb, col32(active ? withAlpha(led ? p.vuLow : p.accent, 0.24f)
+                const bool active = ledState > 0;
+                const ImVec4 activeCol = (ledState == 2) ? p.vuMid : p.vuLow;
+                dl->AddRectFilled(qa, qb, col32(active ? withAlpha(activeCol, 0.20f)
                                                        : (hov ? p.gridBeat : p.panelHeader)));
-                dl->AddRect(qa, qb, col32(hov ? p.focusBorder : (active ? (led ? p.vuLow : p.accent) : p.border)),
-                            0.0f, 0, active && led ? 1.5f * dpi : 1.0f);
+                // Vintage 3D faza: jasna gorna krawedz, ciemna dolna.
+                dl->AddLine(ImVec2(qa.x + dpi, qa.y + dpi), ImVec2(qb.x - dpi, qa.y + dpi),
+                            col32(withAlpha(p.text, active ? 0.25f : 0.14f)));
+                dl->AddLine(ImVec2(qa.x + dpi, qb.y - dpi), ImVec2(qb.x - dpi, qb.y - dpi),
+                            IM_COL32(0, 0, 0, 120));
+                dl->AddRect(qa, qb, col32(hov ? p.focusBorder : (active ? activeCol : p.border)),
+                            0.0f, 0, active ? 1.5f * dpi : 1.0f);
+
                 const ImVec2 ts = font->CalcTextSizeA(smallFont, FLT_MAX, 0.0f, lbl.c_str());
-                const float ledR = led ? std::max(2.5f, 3.0f * dpi) : 0.0f;
-                const float ledSpace = led ? (ledR * 2.0f + 5.0f * dpi) : 0.0f;
-                const float contentW = ledSpace + ts.x;
+                const float ledR = std::max(2.3f, 2.7f * dpi);
+                const float ledGap = 2.5f * dpi;
+                const float ledsW = ledCount > 0 ? (static_cast<float>(ledCount) * (ledR * 2.0f) +
+                                                    static_cast<float>(ledCount - 1) * ledGap + 4.0f * dpi)
+                                                 : 0.0f;
+                const float contentW = ledsW + ts.x;
                 const float startX = qa.x + std::max(3.0f * dpi, (qb.x - qa.x - contentW) * 0.5f);
                 const float midY = (qa.y + qb.y) * 0.5f;
                 dl->PushClipRect(qa, qb, true);
-                if (led) {
-                    const ImVec2 lc(startX + ledR, midY);
-                    if (active) dl->AddCircleFilled(lc, ledR + 2.0f * dpi, col32(withAlpha(p.vuLow, 0.30f)));
-                    dl->AddCircleFilled(lc, ledR, col32(active ? p.vuLow : p.vuOff));
-                    dl->AddCircle(lc, ledR, col32(active ? p.text : p.border));
+                for (int li = 0; li < ledCount; ++li) {
+                    const float lx = startX + ledR + static_cast<float>(li) * (ledR * 2.0f + ledGap);
+                    const ImVec2 lc(lx, midY);
+                    const bool lit = (ledCount == 1) ? (ledState > 0) : (ledState == li + 1);
+                    const ImVec4 lcol = (li == 1) ? p.vuMid : p.vuLow;
+                    if (lit) dl->AddCircleFilled(lc, ledR + 2.0f * dpi, col32(withAlpha(lcol, 0.32f)));
+                    dl->AddCircleFilled(lc, ledR, col32(lit ? lcol : p.vuOff));
+                    dl->AddCircle(lc, ledR, col32(lit ? p.text : p.border));
                 }
                 dl->AddText(font, smallFont,
-                            ImVec2(startX + ledSpace, qa.y + (qb.y - qa.y - ts.y) * 0.5f),
-                            col32(active ? (led ? p.vuLow : p.accent) : (hov ? p.accent : p.text)), lbl.c_str());
+                            ImVec2(startX + ledsW, qa.y + (qb.y - qa.y - ts.y) * 0.5f),
+                            col32(active ? activeCol : (hov ? p.accent : p.text)), lbl.c_str());
                 dl->PopClipRect();
                 if (hov && tip) ImGui::SetTooltip("%s", tip);
                 return hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
             };
+            auto quickBtn = [&](float x0, float x1, const std::string& lbl, bool active, const char* tip) {
+                const ImVec2 qa(x0, qBtnY), qb(x1, areaY1);
+                const bool hov = ImGui::IsMouseHoveringRect(qa, qb);
+                dl->AddRectFilled(qa, qb, col32(active ? withAlpha(p.accent, 0.24f)
+                                                       : (hov ? p.gridBeat : p.panelHeader)));
+                dl->AddRect(qa, qb, col32(hov ? p.focusBorder : (active ? p.accent : p.border)));
+                const ImVec2 ts = font->CalcTextSizeA(smallFont, FLT_MAX, 0.0f, lbl.c_str());
+                const float startX = qa.x + std::max(3.0f * dpi, (qb.x - qa.x - ts.x) * 0.5f);
+                dl->PushClipRect(qa, qb, true);
+                dl->AddText(font, smallFont,
+                            ImVec2(startX, qa.y + (qb.y - qa.y - ts.y) * 0.5f),
+                            col32(active || hov ? p.accent : p.text), lbl.c_str());
+                dl->PopClipRect();
+                if (hov && tip) ImGui::SetTooltip("%s", tip);
+                return hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+            };
+
             const float qGap = 3.0f * dpi;
-            const float lpfW = std::clamp(leftColW * 0.28f, lh * 3.4f, leftColW * 0.34f);
-            const float qw = (leftColW - lpfW - 4.0f * qGap) * 0.25f;
-            const bool warmOn = view.settings && view.settings->playback.warmFilter;
-            if (quickBtn(leftX0, leftX0 + lpfW, "LPF", warmOn, tr(Str::SetWarmFilter), true)) {
+            const float hpfW = std::clamp(leftColW * 0.19f, lh * 2.8f, leftColW * 0.23f);
+            const float lpfW = std::clamp(leftColW * 0.27f, lh * 3.8f, leftColW * 0.32f);
+            const float qw = std::max(1.0f, (leftColW - hpfW - lpfW - 5.0f * qGap) * 0.25f);
+
+            const bool hpfOn = view.settings && view.settings->playback.hpfFilter;
+            if (hifiBtn(leftX0, leftX0 + hpfW, "HPF", 1, hpfOn ? 1 : 0, tr(Str::SetHpfFilter))) {
                 if (view.settings) {
                     settings::Settings s = *view.settings;
-                    s.playback.warmFilter = !s.playback.warmFilter;
+                    s.playback.hpfFilter = !s.playback.hpfFilter;
                     actions.applySettings(s);
                 }
             }
-            const float bx0 = leftX0 + lpfW + qGap;
+            const float lpfX0 = leftX0 + hpfW + qGap;
+            const LpfMode lpfMode = view.settings ? view.settings->playback.lpfMode : LpfMode::Off;
+            const char* lpfLbl = lpfMode == LpfMode::High ? "LPF HI" : (lpfMode == LpfMode::Lo ? "LPF LO" : "LPF");
+            const int lpfLedState = lpfMode == LpfMode::High ? 2 : (lpfMode == LpfMode::Lo ? 1 : 0);
+            if (hifiBtn(lpfX0, lpfX0 + lpfW, lpfLbl, 2, lpfLedState, tr(Str::SetWarmFilter))) {
+                if (view.settings) {
+                    settings::Settings s = *view.settings;
+                    s.playback.lpfMode = static_cast<LpfMode>((static_cast<int>(s.playback.lpfMode) + 1) % 3);
+                    actions.applySettings(s);
+                }
+            }
+
+            const float bx0 = lpfX0 + lpfW + qGap;
             const std::uint32_t loops = view.settings ? view.settings->playback.loopCount : 2u;
             char loopLbl[24];
             if (loops == 0) std::snprintf(loopLbl, sizeof loopLbl, "inf");
@@ -1833,27 +1929,29 @@ void PlayerScreen::drawScope(const PlayerView& view, PlayerActions& actions, flo
     const ImVec2 wp = ImGui::GetWindowPos();
     const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.0f, 0.1f);
 
-    // Przelacznik trybu dolnego oscyloskopu w pasku tytulu (prawa strona): Oscyloskop | VU | Widmo | Sygnal.
+    // Przelacznik trybu dolnego oscyloskopu w pasku tytulu (prawa strona): Oscyloskop | VU | Widmo | EQ LED | Sygnal.
     {
         struct ModeBtn { MasterScopeMode mode; Str str; };
         constexpr ModeBtn kModes[] = {
             {MasterScopeMode::Oscilloscope, Str::ScopeModeOsc},
             {MasterScopeMode::VuMeter, Str::ScopeModeVu},
             {MasterScopeMode::Spectrum, Str::ScopeModeSpectrum},
+            {MasterScopeMode::RainbowEq, Str::ScopeModeRainbowEq},
             {MasterScopeMode::SignalAnalyzer, Str::ScopeModeSignal},
         };
+        constexpr int kModeCount = static_cast<int>(sizeof(kModes) / sizeof(kModes[0]));
         const float pad = 5.0f * dpi;
         const float btnGap = 3.0f * dpi;
         float totalW = 0.0f;
-        float widths[4] = {};
-        for (int i = 0; i < 4; ++i) {
+        float widths[kModeCount] = {};
+        for (int i = 0; i < kModeCount; ++i) {
             widths[i] = ImGui::CalcTextSize(tr(kModes[i].str)).x + 2.0f * pad;
             totalW += widths[i] + (i > 0 ? btnGap : 0.0f);
         }
         const float titleW = ImGui::CalcTextSize(tr(Str::PanelScope)).x + 14.0f * dpi;
         if (titleW + totalW < w) {
             float bx = wp.x + w - totalW - 4.0f * dpi;
-            for (int i = 0; i < 4; ++i) {
+            for (int i = 0; i < kModeCount; ++i) {
                 const ImVec2 a(bx, wp.y + dpi), b(bx + widths[i], wp.y + bar - dpi);
                 const bool active = masterScopeMode_ == kModes[i].mode;
                 const bool hover = ImGui::IsMouseHoveringRect(a, b);
@@ -2012,6 +2110,53 @@ void PlayerScreen::drawScope(const PlayerView& view, PlayerActions& actions, flo
             const float tw = ImGui::CalcTextSize(fl.txt).x;
             const float lx = std::clamp(ax + fullW * u - tw * 0.5f, ax, ax + fullW - tw);
             dl->AddText(ImVec2(lx, plotBottom + dpi), col32(p.textDim), fl.txt);
+        }
+    } else if (masterScopeMode_ == MasterScopeMode::RainbowEq) {
+        // Segmentowy teczowy EQ LED (styl RetroBeat): 32 pasma FFT, zaokraglone segmenty, gradient fiolet->zielen.
+        updateSpectrumBands(have && view.transport.state == TransportState::Playing, scopeL_, scopeR_,
+                            view.sampleRate, dt, kSpectrumBands, specLevel_, specPeak_, specPeakAge_);
+
+        const float padY = 2.0f * dpi;
+        const float plotY0 = ay + padY;
+        const float plotH = std::max(8.0f, ah - 2.0f * padY);
+        const float plotBottom = plotY0 + plotH;
+
+        const float gapX = std::max(2.0f, 3.0f * dpi);
+        const float gapY = std::max(2.0f, 2.5f * dpi);
+        const int segCount = std::clamp(static_cast<int>(plotH / (8.0f * dpi)), 6, 14);
+        const float segH = std::max(2.0f, (plotH - gapY * static_cast<float>(segCount - 1)) / static_cast<float>(segCount));
+        const float bw = std::max(2.0f, (fullW - gapX * static_cast<float>(kSpectrumBands - 1)) / static_cast<float>(kSpectrumBands));
+        const float round = std::min(segH * 0.42f, bw * 0.35f);
+
+        for (int b = 0; b < kSpectrumBands; ++b) {
+            const float bx = ax + static_cast<float>(b) * (bw + gapX);
+            const float t = static_cast<float>(b) / static_cast<float>(std::max(1, kSpectrumBands - 1));
+            const ImVec4 bandCol = rainbowEqColor(t);
+            const int lit = static_cast<int>(std::ceil(specLevel_[b] * static_cast<float>(segCount) - 0.05f));
+            const int peakSeg = (specPeak_[b] > 0.03f)
+                                    ? std::clamp(static_cast<int>(std::ceil(specPeak_[b] * static_cast<float>(segCount))) - 1,
+                                                 0, segCount - 1)
+                                    : -1;
+
+            for (int s = 0; s < segCount; ++s) {
+                const float sy1 = plotBottom - static_cast<float>(s) * (segH + gapY);
+                const float sy0 = sy1 - segH;
+                if (s < lit) {
+                    // Gorne segmenty lekko rozjasnione dla efektu swiecenia LED.
+                    const float topBoost = 0.08f * (static_cast<float>(s) / static_cast<float>(std::max(1, segCount - 1)));
+                    const ImVec4 c(std::min(1.0f, bandCol.x + topBoost),
+                                   std::min(1.0f, bandCol.y + topBoost),
+                                   std::min(1.0f, bandCol.z + topBoost), 0.96f);
+                    dl->AddRectFilled(ImVec2(bx, sy0), ImVec2(bx + bw, sy1), col32(c), round);
+                } else if (s == peakSeg) {
+                    const ImVec4 pk(std::min(1.0f, bandCol.x + 0.25f),
+                                    std::min(1.0f, bandCol.y + 0.25f),
+                                    std::min(1.0f, bandCol.z + 0.25f), 0.92f);
+                    dl->AddRectFilled(ImVec2(bx, sy0), ImVec2(bx + bw, sy1), col32(pk), round);
+                } else {
+                    dl->AddRectFilled(ImVec2(bx, sy0), ImVec2(bx + bw, sy1), col32(withAlpha(bandCol, 0.06f)), round);
+                }
+            }
         }
     } else {
         // Analizator sygnalu: wektoroskop stereo (Lissajous M/S) po lewej + korelacja fazy i metryki po prawej.

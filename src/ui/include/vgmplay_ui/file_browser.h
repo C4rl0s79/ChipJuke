@@ -28,10 +28,11 @@
 namespace vgmplay::ui {
 
 enum class BrowserMode : std::uint8_t {
-    AddFiles,    // pliki .vgm/.vgz/.vgm.gz (+ foldery) -> aktywna playlista
-    AddFolder,   // tylko foldery
-    ImportM3u,   // plik .m3u/.m3u8
-    ExportM3u,   // tylko foldery; zapis do biezacego z automatyczna nazwa
+    AddFiles,          // pliki .vgm/.vgz/.vgm.gz (+ foldery) -> aktywna playlista
+    AddFolder,         // tylko foldery
+    SelectFoldersRoot, // tylko foldery; wybor katalogu glownego biblioteki
+    ImportM3u,         // plik .m3u/.m3u8
+    ExportM3u,         // tylko foldery; zapis do biezacego z automatyczna nazwa
 };
 
 enum class EntryKind : std::uint8_t { Recent, Drive, Parent, Dir, File };
@@ -166,7 +167,7 @@ private:
 // ---- maszyna stanow przegladarki ----
 
 struct BrowserOutcome {
-    enum class Kind : std::uint8_t { None, Close, AddPaths, Import, Export };
+    enum class Kind : std::uint8_t { None, Close, AddPaths, SelectRoot, Import, Export };
     Kind kind = Kind::None;
     std::vector<std::filesystem::path> paths;   // AddPaths: pliki i/lub foldery; Import/Export: jeden plik
     std::filesystem::path folder;               // biezacy katalog przy zatwierdzeniu (do listy ostatnich)

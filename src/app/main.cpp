@@ -257,6 +257,7 @@ int main()
         switch (r) {
         case DialogRequest::AddFiles: vgmplay::app::showOpenFileDialog(window, *controller); break;
         case DialogRequest::AddFolder: vgmplay::app::showOpenFolderDialog(window, *controller); break;
+        case DialogRequest::SelectFoldersRoot: vgmplay::app::showSelectFoldersRootDialog(window, *controller); break;
         case DialogRequest::ImportM3u: vgmplay::app::showImportM3uDialog(window, *controller); break;
         case DialogRequest::ExportM3u: vgmplay::app::showExportM3uDialog(window, *controller); break;
         }

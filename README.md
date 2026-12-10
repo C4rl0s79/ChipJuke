@@ -57,7 +57,7 @@ Get **`ChipJuke-<version>-win64.zip`** from the [Releases](https://github.com/C4
 **Requirements:** Windows 10 22H2 or newer (x64), a Direct3D 11 GPU driver and an audio output. Nothing to install —
 no DLLs, no Visual C++ redistributable. To uninstall, delete the folder (and `%APPDATA%\ChipJuke`, if it was created).
 
-The current version is **1.1.0**. Please report problems in
+The current version is **1.4.0**. Please report problems in
 [Issues](https://github.com/C4rl0s79/ChipJuke/issues).
 
 ## Features
@@ -92,17 +92,20 @@ put your own copy next to `ChipJuke.exe` or next to the track. Without it the In
 instruments are silent.
 
 ### Playback
-- VGM / VGZ, S98, DRO and GYM files (`libvgm`), Commodore 64 **SID** (PSID / RSID v1–v4, up to 3 SID chips, `libsidplayfp`), tracker modules (**MOD**, **XM**, **S3M**, **IT**, **MPTM** and ~40 more, `libopenmpt`) and console / computer chiptune formats (`libgme`): **NSF**, **NSFE**, **SPC**, **GBS**, **HES**, **AY**, **KSS**, **SAP** (including `.gz`).
+- VGM / VGZ, S98, DRO and GYM files (`libvgm`), Commodore 64 **SID** (PSID / RSID v1–v4, up to 3 SID chips, `libsidplayfp`), PlayStation 1 **PSF / MINIPSF + PSFLIB** (`libupse`), tracker modules (**MOD**, **XM**, **S3M**, **IT**, **MPTM** and ~40 more, `libopenmpt`) and console / computer chiptune formats (`libgme`): **NSF**, **NSFE**, **SPC**, **GBS**, **HES**, **AY**, **KSS**, **SAP** (including `.gz`).
+- Optional **warm analog low-pass filter (`LPF`)** and live **YM2151 core selector** (`MAME` / `Nuked OPM`) in Settings (`F10`).
 - Loops twice by default with a 1 s fade-out; tunes without a loop end cleanly without a fade.
-- Audio through WASAPI (miniaudio) with output device selection; the player falls back to the default device if the
-  chosen one disappears.
+- Switchable **Classic**, **Compact** and **Piano Roll** layouts (`F10 -> Layout`) with per-panel font scaling, auto 2-column split for multi-channel tracks, and a 5-mode master analyzer (**Scope**, **VU**, **Spectrum**, **EQ LED**, **Signal**).
+- Audio through WASAPI (miniaudio) with output device selection; the player falls back to the default device if the chosen one disappears and retries automatically if no device is available at startup.
 - GD3 and GME tags in English or Japanese (F3); UI in English or Polish (F2).
 
 ### Playlists and files
-- Several named playlists, M3U / M3U8 import and export, drag & drop of files and folders.
-- Multi-track chiptune files (**NSF**, **NSFE**, **GBS**, **HES**, **AY**, **KSS**, **SAP**) automatically expand into individual subtrack entries (`path#track` in M3U and playlist JSON).
-- Folders are scanned in the background (`.vgm`, `.vgz`, `.s98`, `.dro`, `.gym`, `.sid`, tracker module extensions, `.nsf`, `.nsfe`, `.spc`, `.gbs`, `.hes`, `.ay`, `.kss`, `.sap`, plus `.gz` variants); titles and lengths fill in as files are read.
-- Built-in file browser for the gamepad: drives, recent folders, multi-select, "add this folder", M3U export without typing.
+- **Separated Folder Track Browser and Playlist**: browse folders and play individual tracks directly without overwriting your curated playlists; right-click any folder or track to add it to the active playlist (or create a new playlist from a folder).
+- Live **filter (`Ctrl+F`)** across both the folder track list and the active playlist.
+- Several named playlists with quick picker, clear playlist, M3U / M3U8 import and export, drag & drop of files and folders, and automatic skipping of unavailable files during auto-advance.
+- Multi-track chiptune files (**NSF**, **NSFE**, **GBS**, **HES**, **AY**, **KSS**, **SAP**, **SID**, modules) automatically expand into individual subtrack entries (`path#track` in M3U and playlist JSON).
+- Folders are scanned in the background; titles and lengths fill in as files are read.
+- Built-in file browser for the gamepad: drives, recent folders, multi-select, "add this folder", library root folder selection, M3U export without typing.
 - Settings, playlists and the last tune / position are restored on the next start.
 
 ### Robustness
@@ -149,6 +152,7 @@ Everything below can be remapped in **Settings (F10) → Bindings**.
 | U / C / R (Pattern) | Unmute all / clear solo / reset both |
 | ↑ ↓, Enter, Delete (Playlist) | Select, play, remove; Ctrl+↑/↓ moves; ← / → switches playlist |
 | Ctrl+O / Ctrl+Shift+O | Add files / add folder |
+| Ctrl+F | Filter tracks in folder view and active playlist (`Esc` clears) |
 | Ctrl+I / Ctrl+E | Import / export M3U |
 | F2 / F3 | UI language / GD3 language |
 | F4 | Oscilloscope strip small / large / hidden |

@@ -170,6 +170,9 @@ private:
 // tego ustawienia.
 enum class NonLoopEnd : std::uint8_t { Stop = 0, FadeOut = 1 };
 
+// Tryb wyjsciowego filtra dolnoprzepustowego (hi-fi LPF): wylaczony, lagodny (Lo), mocny (High).
+enum class LpfMode : std::uint8_t { Off = 0, Lo = 1, High = 2 };
+
 // ---------------------------------------------------------------------------
 // SpscRing - pierscien lock-free, JEDEN producent i JEDEN konsument
 // ---------------------------------------------------------------------------

@@ -80,25 +80,63 @@ struct Engine::Impl {
         warmFilter.configure(cfg.decoder.sampleRate);
     }
 
-    // Cieply filtr analogowy (wyjsciowy): low-shelf +4 dB ponizej 180 Hz + 1-rzedowy RC low-pass ~7.5 kHz.
-    struct WarmAnalogFilter {
-        bool enabled = false;
+    // Wyjsciowe filtry hi-fi:
+    //  * HPF (On/Off): 2-rzedowy Butterworth high-pass 180 Hz (-12 dB/okt: wyraznie czysci dudniacy bas/Triangle).
+    //  * LPF (Off/Lo/High):
+    //      Lo   = lagodny analogowy RC low-pass ~9.5 kHz + subtelne ocieplenie +1.5 dB < 150 Hz
+    //      High = mocniejszy analogowy RC low-pass ~5.5 kHz + cieplejszy dol +2.5 dB < 160 Hz
+    struct OutputFilters {
+        LpfMode lpfMode = LpfMode::Off;
+        bool hpfEnabled = false;
+        std::uint32_t sampleRate = 48000;
+
+        // HPF (2nd-order Butterworth RBJ biquad @ 180 Hz, -12 dB/oct)
+        float hb0 = 1.0f, hb1 = 0.0f, hb2 = 0.0f, ha1 = 0.0f, ha2 = 0.0f;
+        float hx1[2] = {}, hx2[2] = {}, hy1[2] = {}, hy2[2] = {};
+
+        // LPF (low-shelf + 1st-order RC low-pass)
         float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
         float lpAlpha = 1.0f;
+        float trim = 1.0f;
         float x1[2] = {}, x2[2] = {}, y1[2] = {}, y2[2] = {};
         float lp[2] = {};
 
         void reset() noexcept
         {
-            for (int c = 0; c < 2; ++c) x1[c] = x2[c] = y1[c] = y2[c] = lp[c] = 0.0f;
+            for (int c = 0; c < 2; ++c) {
+                hx1[c] = hx2[c] = hy1[c] = hy2[c] = 0.0f;
+                x1[c] = x2[c] = y1[c] = y2[c] = lp[c] = 0.0f;
+            }
         }
-        void configure(std::uint32_t sampleRate) noexcept
+        void configure(std::uint32_t srIn) noexcept
         {
-            const double sr = sampleRate > 0 ? static_cast<double>(sampleRate) : 48000.0;
+            sampleRate = srIn > 0 ? srIn : 48000u;
+            const double sr = static_cast<double>(sampleRate);
             constexpr double kPi = 3.14159265358979323846;
-            // RBJ low-shelf: fc = 180 Hz, +4.0 dB, S = 0.707
-            const double A = std::pow(10.0, 4.0 / 40.0);
-            const double w0 = 2.0 * kPi * 180.0 / sr;
+
+            // 2-rzedowy Butterworth HPF: fc = 180 Hz, Q = 1/sqrt(2) (-12 dB/okt)
+            {
+                const double w0 = 2.0 * kPi * 180.0 / sr;
+                const double cosw = std::cos(w0);
+                const double sinw = std::sin(w0);
+                const double alpha = sinw / std::sqrt(2.0);
+                const double ra0 = 1.0 / (1.0 + alpha);
+                hb0 = static_cast<float>(((1.0 + cosw) * 0.5) * ra0);
+                hb1 = static_cast<float>((-(1.0 + cosw)) * ra0);
+                hb2 = static_cast<float>(((1.0 + cosw) * 0.5) * ra0);
+                ha1 = static_cast<float>((-2.0 * cosw) * ra0);
+                ha2 = static_cast<float>((1.0 - alpha) * ra0);
+            }
+
+            // LPF Lo vs High
+            const bool hi = (lpfMode == LpfMode::High);
+            const double shelfGainDb = hi ? 2.5 : 1.5;
+            const double shelfFc = hi ? 160.0 : 150.0;
+            const double lpFc = hi ? 5500.0 : 9500.0;
+            trim = hi ? 0.90f : 0.94f;
+
+            const double A = std::pow(10.0, shelfGainDb / 40.0);
+            const double w0 = 2.0 * kPi * shelfFc / sr;
             const double cosw = std::cos(w0);
             const double sinw = std::sin(w0);
             const double alpha = sinw * 0.5 * std::sqrt(2.0);
@@ -109,23 +147,31 @@ struct Engine::Impl {
             b2 = static_cast<float>(A * ((A + 1.0) - (A - 1.0) * cosw - twoSqrtAAlpha) * ra0);
             a1 = static_cast<float>(-2.0 * ((A - 1.0) + (A + 1.0) * cosw) * ra0);
             a2 = static_cast<float>(((A + 1.0) + (A - 1.0) * cosw - twoSqrtAAlpha) * ra0);
-            // 1-rzedowy RC low-pass ~7.5 kHz
-            lpAlpha = static_cast<float>(1.0 - std::exp(-2.0 * kPi * 7500.0 / sr));
+            lpAlpha = static_cast<float>(1.0 - std::exp(-2.0 * kPi * lpFc / sr));
             reset();
         }
         void process(float* interleaved, std::uint32_t frames, ScopeBlock* sb) noexcept
         {
-            if (!enabled) return;
-            constexpr float kTrim = 0.85f; // zapas na podbicie basu bez przesteru
+            if (!hpfEnabled && lpfMode == LpfMode::Off) return;
+            const bool doLpf = lpfMode != LpfMode::Off;
             for (std::uint32_t i = 0; i < frames; ++i) {
                 for (int c = 0; c < 2; ++c) {
-                    const float x = interleaved[2 * i + c] * kTrim;
-                    const float s = b0 * x + b1 * x1[c] + b2 * x2[c] - a1 * y1[c] - a2 * y2[c];
-                    x2[c] = x1[c]; x1[c] = x;
-                    y2[c] = y1[c]; y1[c] = s;
-                    lp[c] += lpAlpha * (s - lp[c]);
-                    const float out = std::clamp(lp[c], -1.0f, 1.0f);
-                    interleaved[2 * i + c] = out;
+                    float v = interleaved[2 * i + c];
+                    if (hpfEnabled) {
+                        const float hp = hb0 * v + hb1 * hx1[c] + hb2 * hx2[c] - ha1 * hy1[c] - ha2 * hy2[c];
+                        hx2[c] = hx1[c]; hx1[c] = v;
+                        hy2[c] = hy1[c]; hy1[c] = hp;
+                        v = hp;
+                    }
+                    if (doLpf) {
+                        const float x = v * trim;
+                        const float s = b0 * x + b1 * x1[c] + b2 * x2[c] - a1 * y1[c] - a2 * y2[c];
+                        x2[c] = x1[c]; x1[c] = x;
+                        y2[c] = y1[c]; y1[c] = s;
+                        lp[c] += lpAlpha * (s - lp[c]);
+                        v = lp[c];
+                    }
+                    interleaved[2 * i + c] = std::clamp(v, -1.0f, 1.0f);
                 }
                 if (sb) {
                     sb->masterL[i] = interleaved[2 * i];
@@ -606,8 +652,17 @@ struct Engine::Impl {
             [&](cmd::SetCores& v) {
                 if (cfg.decoder.cores != v.cores) { cfg.decoder.cores = std::move(v.cores); reconfigure(); }
             },
-            [&](cmd::SetWarmFilter& v) {
-                if (warmFilter.enabled != v.enabled) { warmFilter.enabled = v.enabled; warmFilter.reset(); }
+            [&](cmd::SetLpfMode& v) {
+                if (warmFilter.lpfMode != v.mode) {
+                    warmFilter.lpfMode = v.mode;
+                    warmFilter.configure(warmFilter.sampleRate);
+                }
+            },
+            [&](cmd::SetHpfFilter& v) {
+                if (warmFilter.hpfEnabled != v.enabled) {
+                    warmFilter.hpfEnabled = v.enabled;
+                    warmFilter.reset();
+                }
             },
         }, c);
     }

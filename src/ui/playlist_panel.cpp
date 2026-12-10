@@ -77,6 +77,12 @@ std::string lowerAscii(std::string s)
     return s;
 }
 
+bool containsNoCase(const std::string& haystack, const std::string& needleLower)
+{
+    if (needleLower.empty()) return true;
+    return lowerAscii(haystack).find(needleLower) != std::string::npos;
+}
+
 bool isM3uExt(const std::filesystem::path& p)
 {
     const std::string ext = lowerAscii(pathToUtf8Str(p.extension()));
@@ -186,10 +192,12 @@ void PlayerScreen::drawQuickFolders(NavInput& nav, const PlayerView& view, Playe
                                     float x, float y, float w, float h)
 {
     if (w < 40.0f || h < 24.0f) return;
-    if (!quickDirInit_) {
+    const std::string curRoot = view.settings ? view.settings->library.quickFoldersRoot : std::string();
+    if (!quickDirInit_ || curRoot != lastQuickFoldersRoot_) {
+        lastQuickFoldersRoot_ = curRoot;
         std::filesystem::path startDir;
-        if (view.settings && !view.settings->library.quickFoldersRoot.empty())
-            startDir = utf8StrToPath(view.settings->library.quickFoldersRoot);
+        if (!curRoot.empty())
+            startDir = utf8StrToPath(curRoot);
         else if (view.settings && !view.settings->library.recentFolders.empty())
             startDir = utf8StrToPath(view.settings->library.recentFolders.front());
         else if (view.track && !view.track->path.empty())
@@ -197,6 +205,7 @@ void PlayerScreen::drawQuickFolders(NavInput& nav, const PlayerView& view, Playe
         std::error_code ec;
         if (!startDir.empty() && !std::filesystem::is_directory(startDir, ec)) startDir.clear();
         loadQuickFolders(startDir, view);
+        if (!startDir.empty() && selectedFolderDir_.empty()) requestFolderTracks(startDir, view);
     }
 
     const Palette& p = palette();
@@ -233,14 +242,10 @@ void PlayerScreen::drawQuickFolders(NavInput& nav, const PlayerView& view, Playe
     }
     if (miniBtn("+", !quickDir_.empty(), tr(Str::FoldersTipAdd))) {
         nav.setFocus(Panel::Playlist);
-        quickLoadedDir_ = quickDir_;
-        actions.loadFolderToActivePlaylist(quickDir_);
+        actions.addPaths({quickDir_});
     }
     if (miniBtn("...", true, tr(Str::SetFoldersRoot))) {
-        const std::string initRoot = (view.settings && !view.settings->library.quickFoldersRoot.empty())
-                                         ? view.settings->library.quickFoldersRoot
-                                         : (quickDir_.empty() ? std::string() : pathToUtf8Str(quickDir_));
-        openDialog(DlgKind::SetFoldersRoot, 0, initRoot);
+        openPicker(BrowserMode::SelectFoldersRoot, view, actions, false);
     }
     const std::string hdrText = quickDir_.empty()
                                     ? std::string(tr(Str::FoldersTitle))
@@ -303,8 +308,8 @@ void PlayerScreen::drawQuickFolders(NavInput& nav, const PlayerView& view, Playe
         const float nameRight = hasRightBtn ? addA.x : rowB.x;
         const bool hovRow = inClip && !hovRightBtn && ImGui::IsMouseHoveringRect(rowA, ImVec2(nameRight, rowB.y));
 
-        const bool isLoaded = !isDrive && !quickLoadedDir_.empty() && item.path == quickLoadedDir_;
-        if (isLoaded) dl->AddRectFilled(rowA, rowB, col32(withAlpha(p.accent, 0.14f)));
+        const bool isSelectedFolder = !isDrive && !selectedFolderDir_.empty() && item.path == selectedFolderDir_;
+        if (isSelectedFolder) dl->AddRectFilled(rowA, rowB, col32(withAlpha(p.accent, 0.16f)));
         if (hovRow || hovRightBtn) dl->AddRectFilled(rowA, rowB, col32(p.gridBeat));
         std::string line;
         if (isDrive) line = "[" + item.label + "]";
@@ -312,7 +317,7 @@ void PlayerScreen::drawQuickFolders(NavInput& nav, const PlayerView& view, Playe
         else if (item.kind == QuickItemKind::Mo3) line = "[MO3] " + item.label;
         else line = opensDir ? (item.label + "/") : item.label;
         clippedText(dl, rowA.x + 2.0f * dpi, nameRight - 2.0f * dpi, ry + dpi,
-                    col32((hovRow || isLoaded) ? p.accent : p.text), line.c_str());
+                    col32((hovRow || isSelectedFolder) ? p.accent : p.text), line.c_str());
 
         if (hasRightBtn) {
             dl->AddRectFilled(addA, addB, col32(hovRightBtn ? withAlpha(p.accent, 0.30f) : p.panelHeader));
@@ -328,27 +333,41 @@ void PlayerScreen::drawQuickFolders(NavInput& nav, const PlayerView& view, Playe
                 if (showOpenBtn) {
                     navigateTo = item.path;
                 } else {
-                    quickLoadedDir_ = item.path;
-                    actions.loadFolderToActivePlaylist(item.path);
+                    actions.addPaths({item.path});
                 }
             }
         } else if (hovRow) {
-            const Str tip = isGroupFile ? Str::FoldersTipM3u : (opensDir ? Str::FoldersTipOpen : Str::FoldersTipAdd);
+            const Str tip = isGroupFile ? Str::FoldersTipM3u : (opensDir ? Str::FoldersTipOpen : Str::FolderTracksTitle);
             ImGui::SetTooltip("%s", tr(tip));
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                 nav.setFocus(Panel::Playlist);
                 if (opensDir) {
                     navigateTo = item.path;
                 } else if (item.kind == QuickItemKind::M3u) {
-                    quickLoadedDir_ = item.path;
                     actions.loadM3uToPlaylist(item.path);
                 } else if (item.kind == QuickItemKind::Mo3) {
-                    quickLoadedDir_ = item.path;
-                    actions.loadFileToPlaylist(item.path);
+                    // Pokaz podutwory pliku .mo3 w kolumnie "Utwory w katalogu" bez nadpisywania playlisty.
+                    folderTracksLister_.cancel();
+                    folderTracksLoading_ = false;
+                    selectedFolderDir_ = item.path;
+                    folderTrackEntries_.clear();
+                    BrowserEntry be;
+                    be.kind = EntryKind::File;
+                    be.name = pathToUtf8Str(item.path.filename());
+                    be.path = item.path;
+                    folderTrackEntries_.push_back(std::move(be));
+                    folderTracksNeedMeta_ = true;
+                    folderTrackSel_ = 0;
+                    folderTrackScroll_ = 0;
+                    folderTrackScrollTarget_ = 0.0f;
+                    folderTrackScrollSmooth_ = 0.0f;
                 } else {
-                    quickLoadedDir_ = item.path;
-                    actions.loadFolderToActivePlaylist(item.path);
+                    requestFolderTracks(item.path, view);
                 }
+            } else if (!isDrive && item.kind == QuickItemKind::Folder && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                nav.setFocus(Panel::Playlist);
+                ctxPath_ = item.path;
+                openDialog(DlgKind::FolderMenu, 0, {}, io.MousePos);
             }
         }
     }
@@ -359,7 +378,258 @@ void PlayerScreen::drawQuickFolders(NavInput& nav, const PlayerView& view, Playe
         const float by = listTop + (th - bh) * quickScrollSmooth_ / static_cast<float>(maxScr);
         dl->AddRectFilled(ImVec2(x + w - 4.0f * dpi, by), ImVec2(x + w - 2.0f * dpi, by + bh), col32(p.border));
     }
-    if (navigateTo) loadQuickFolders(*navigateTo, view);
+    if (navigateTo) {
+        loadQuickFolders(*navigateTo, view);
+        if (!navigateTo->empty()) requestFolderTracks(*navigateTo, view);
+    }
+}
+
+void PlayerScreen::requestFolderTracks(const std::filesystem::path& dir, const PlayerView& view)
+{
+    selectedFolderDir_ = dir;
+    folderTrackEntries_.clear();
+    folderTrackSel_ = 0;
+    folderTrackScroll_ = 0;
+    folderTrackScrollTarget_ = 0.0f;
+    folderTrackScrollSmooth_ = 0.0f;
+    if (dir.empty()) {
+        folderTracksLister_.cancel();
+        folderTracksLoading_ = false;
+        return;
+    }
+    ListOptions opts;
+    opts.mode = BrowserMode::AddFiles;
+    opts.allowNetwork = view.allowNetworkPaths;
+    opts.maxEntries = 5000;
+    folderTracksLister_.request(dir, opts);
+    folderTracksLoading_ = true;
+}
+
+void PlayerScreen::pollFolderTracks()
+{
+    if (!folderTracksLoading_) return;
+    if (auto res = folderTracksLister_.poll()) {
+        folderTracksLoading_ = false;
+        folderTrackEntries_.clear();
+        for (BrowserEntry& e : res->entries) {
+            if (e.kind == EntryKind::File && !e.blocked) folderTrackEntries_.push_back(std::move(e));
+        }
+        folderTracksNeedMeta_ = !folderTrackEntries_.empty();
+        folderTrackSel_ = 0;
+        folderTrackScroll_ = 0;
+        folderTrackScrollTarget_ = 0.0f;
+        folderTrackScrollSmooth_ = 0.0f;
+    }
+}
+
+void PlayerScreen::drawFolderTracks(NavInput& nav, const PlayerView& view, PlayerActions& actions,
+                                    float x, float y, float w, float h)
+{
+    if (w < 40.0f || h < 24.0f) return;
+    if (folderTracksNeedMeta_) {
+        folderTracksNeedMeta_ = false;
+        std::vector<std::filesystem::path> metaPaths;
+        metaPaths.reserve(folderTrackEntries_.size());
+        for (const auto& fe : folderTrackEntries_) metaPaths.push_back(fe.path);
+        actions.requestMetaForPaths(std::move(metaPaths));
+    }
+
+    const Palette& p = palette();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImGuiIO& io = ImGui::GetIO();
+    const float dpi = ImGui::GetStyle().FontScaleDpi;
+    const float lh = ImGui::GetTextLineHeight();
+    const format::Gd3Language gl = jp(view) ? format::Gd3Language::Jp : format::Gd3Language::En;
+
+    // Rozwin pliki wielosciezkowe (NSF/MO3/SID/GBS/...) na pojedyncze pozycje wg odczytanych metadanych.
+    struct FolderRow {
+        FolderTrackRef ref;
+        std::string label;
+        std::uint64_t durationMs = 0;
+    };
+    std::vector<FolderRow> displayRows;
+    displayRows.reserve(folderTrackEntries_.size());
+    folderDisplayTracks_.clear();
+    folderDisplayTracks_.reserve(folderTrackEntries_.size());
+    for (const BrowserEntry& fe : folderTrackEntries_) {
+        const TrackDisplay* td = view.meta ? view.meta->find(fe.path) : nullptr;
+        if (td && td->subtrackCount > 1) {
+            const std::string baseName = sanitizeForDisplay(pathToUtf8Str(fe.path.stem()));
+            for (std::uint16_t s = 0; s < td->subtrackCount; ++s) {
+                FolderRow row;
+                row.ref = FolderTrackRef{fe.path, s, true};
+                std::string stTitle;
+                if (s < td->subtracks.size()) {
+                    stTitle = sanitizeForDisplay(td->subtracks[s].title);
+                    row.durationMs = td->subtracks[s].durationMs;
+                }
+                if (!stTitle.empty()) {
+                    char tb[256];
+                    std::snprintf(tb, sizeof tb, "[%u/%u] %s", static_cast<unsigned>(s) + 1u,
+                                  static_cast<unsigned>(td->subtrackCount), stTitle.c_str());
+                    row.label = tb;
+                } else {
+                    char tb[256];
+                    std::snprintf(tb, sizeof tb, "%s #%u", baseName.c_str(), static_cast<unsigned>(s) + 1u);
+                    row.label = tb;
+                }
+                folderDisplayTracks_.push_back(row.ref);
+                displayRows.push_back(std::move(row));
+            }
+        } else {
+            FolderRow row;
+            row.ref = FolderTrackRef{fe.path, 0, false};
+            row.label = sanitizeForDisplay(fe.name);
+            if (td) {
+                const std::string& t = gl == format::Gd3Language::Jp && !td->trackJp.empty() ? td->trackJp : td->trackEn;
+                if (!t.empty()) row.label = sanitizeForDisplay(t);
+                row.durationMs = td->durationMs;
+            }
+            folderDisplayTracks_.push_back(row.ref);
+            displayRows.push_back(std::move(row));
+        }
+    }
+
+    const bool isActiveSource = view.playbackSource == PlaybackSource::FolderView;
+    const float hdrH = lh + 4.0f * dpi;
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + hdrH), col32(isActiveSource ? p.focusHeader : p.panelHeader));
+    dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), col32(isActiveSource ? p.accent : p.border));
+
+    // Mini przycisk "+" po prawej naglowka: dodaj wszystkie utwory z katalogu do aktywnej playlisty.
+    const float addW = ImGui::CalcTextSize("+").x + 8.0f * dpi;
+    const ImVec2 addA(x + w - addW - 3.0f * dpi, y + dpi), addB(x + w - 3.0f * dpi, y + hdrH - dpi);
+    const bool canAddAll = !selectedFolderDir_.empty() && !displayRows.empty();
+    const bool hovAdd = canAddAll && ImGui::IsMouseHoveringRect(addA, addB);
+    dl->AddRectFilled(addA, addB, col32(hovAdd ? withAlpha(p.accent, 0.28f) : p.panel));
+    dl->AddRect(addA, addB, col32(hovAdd ? p.focusBorder : p.border));
+    dl->AddText(ImVec2(addA.x + 4.0f * dpi, y + 2.0f * dpi),
+                col32(!canAddAll ? withAlpha(p.textDim, 0.45f) : (hovAdd ? p.accent : p.text)), "+");
+    if (hovAdd) {
+        ImGui::SetTooltip("%s", tr(Str::MenuAddFolderToActivePl));
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            nav.setFocus(Panel::Playlist);
+            actions.addPaths({selectedFolderDir_});
+        }
+    }
+
+    std::string hdr = tr(Str::FolderTracksTitle);
+    if (!selectedFolderDir_.empty()) {
+        std::string fn = pathToUtf8Str(selectedFolderDir_.filename());
+        if (fn.empty()) fn = pathToUtf8Str(selectedFolderDir_);
+        char buf[192];
+        std::snprintf(buf, sizeof buf, "%s  (%zu)", sanitizeForDisplay(fn).c_str(), displayRows.size());
+        hdr = buf;
+    }
+    clippedText(dl, x + 5.0f * dpi, addA.x - 4.0f * dpi, y + 2.0f * dpi,
+                col32(isActiveSource ? p.accent : p.text), hdr.c_str());
+
+    const float listTop = y + hdrH + 2.0f * dpi;
+    const float listBottom = y + h - 2.0f * dpi;
+    const float rowH = lh + 2.0f * dpi;
+    const int vis = std::max(1, static_cast<int>((listBottom - listTop) / rowH));
+    const std::string filterNeedle = lowerAscii(std::string(plFilterBuf_));
+    std::vector<std::size_t> filteredIdx;
+    filteredIdx.reserve(displayRows.size());
+    for (std::size_t i = 0; i < displayRows.size(); ++i) {
+        const FolderRow& fr = displayRows[i];
+        if (filterNeedle.empty() || containsNoCase(fr.label, filterNeedle) ||
+            containsNoCase(pathToUtf8Str(fr.ref.path.filename()), filterNeedle)) {
+            filteredIdx.push_back(i);
+        }
+    }
+    const int total = static_cast<int>(filteredIdx.size());
+    const int maxScr = std::max(0, total - vis);
+
+    if (ImGui::IsMouseHoveringRect(ImVec2(x, listTop), ImVec2(x + w, listBottom)) && io.MouseWheel != 0.0f) {
+        folderTrackScrollTarget_ -= io.MouseWheel;
+    }
+    folderTrackScrollTarget_ = std::clamp(folderTrackScrollTarget_, 0.0f, static_cast<float>(maxScr));
+    folderTrackScroll_ = static_cast<int>(std::lround(folderTrackScrollTarget_));
+    const float fDt = std::clamp(io.DeltaTime, 0.0f, 0.1f);
+    if (fDt > 0.0f) {
+        const float alpha = 1.0f - std::exp(-fDt * 10.0f);
+        folderTrackScrollSmooth_ += (folderTrackScrollTarget_ - folderTrackScrollSmooth_) * alpha;
+        if (std::fabs(folderTrackScrollTarget_ - folderTrackScrollSmooth_) < 0.005f)
+            folderTrackScrollSmooth_ = folderTrackScrollTarget_;
+    } else {
+        folderTrackScrollSmooth_ = folderTrackScrollTarget_;
+    }
+    folderTrackScrollSmooth_ = std::clamp(folderTrackScrollSmooth_, 0.0f, static_cast<float>(maxScr));
+
+    if (folderTracksLoading_) {
+        clippedText(dl, x + 5.0f * dpi, x + w - 4.0f * dpi, listTop + dpi, col32(p.textDim), tr(Str::FolderTracksLoading));
+        return;
+    }
+    if (total == 0) {
+        clippedText(dl, x + 5.0f * dpi, x + w - 4.0f * dpi, listTop + dpi, col32(p.textDim), tr(Str::FolderTracksEmpty));
+        return;
+    }
+
+    const float sbSpace = maxScr > 0 ? 5.0f * dpi : 2.0f * dpi;
+    const float numW = ImGui::CalcTextSize(total >= 1000 ? "0000" : "000").x + 6.0f * dpi;
+    const float lenW = ImGui::CalcTextSize("00:00").x + 6.0f * dpi;
+    const int firstIdx = std::max(0, static_cast<int>(std::floor(folderTrackScrollSmooth_)));
+    const float subPx = (folderTrackScrollSmooth_ - static_cast<float>(firstIdx)) * rowH;
+    const std::wstring playingKey = isActiveSource && !view.folderViewTrackPath.empty()
+                                        ? pathKey(view.folderViewTrackPath) : std::wstring();
+
+    int hoverOrigIdx = -1;
+    dl->PushClipRect(ImVec2(x + 1.0f, listTop), ImVec2(x + w - 1.0f, listBottom), true);
+    for (int r = 0; r <= vis + 1; ++r) {
+        const int vIdx = firstIdx + r;
+        if (vIdx >= total) break;
+        const int idx = static_cast<int>(filteredIdx[static_cast<std::size_t>(vIdx)]);
+        const FolderRow& fr = displayRows[static_cast<std::size_t>(idx)];
+        const float ry = listTop + static_cast<float>(r) * rowH - subPx;
+        if (ry + rowH < listTop || ry > listBottom) continue;
+        const ImVec2 a(x + 2.0f * dpi, ry), b(x + w - sbSpace, ry + rowH);
+        const bool inClip = io.MousePos.y >= listTop && io.MousePos.y <= listBottom;
+        const bool hover = inClip && ImGui::IsMouseHoveringRect(a, b);
+        if (hover) hoverOrigIdx = idx;
+        const bool isSel = idx == folderTrackSel_;
+        const bool isCur = !playingKey.empty() && pathKey(fr.ref.path) == playingKey &&
+                           (!fr.ref.explicitSubtrack || fr.ref.subtrack == view.folderViewSubtrack);
+        if (isSel) dl->AddRectFilled(a, b, col32(p.gridBar));
+        else if (hover) dl->AddRectFilled(a, b, col32(p.gridBeat));
+        const ImU32 tc = col32(isCur ? p.playing : (hover ? p.accent : p.text));
+        char num[16];
+        std::snprintf(num, sizeof num, "%c%d", isCur ? '>' : ' ', idx + 1);
+        clippedText(dl, a.x + 2.0f * dpi, a.x + 2.0f * dpi + numW, ry + dpi, tc, num);
+
+        float textRight = b.x - 2.0f * dpi;
+        if (fr.durationMs > 0) {
+            const std::string len = formatTime(static_cast<double>(fr.durationMs) / 1000.0);
+            const float lw = ImGui::CalcTextSize(len.c_str()).x;
+            dl->AddText(ImVec2(b.x - lw - 3.0f * dpi, ry + dpi), tc, len.c_str());
+            textRight = b.x - lenW;
+        }
+        clippedText(dl, a.x + 2.0f * dpi + numW, textRight, ry + dpi, tc, fr.label.c_str());
+    }
+    dl->PopClipRect();
+
+    if (maxScr > 0) {
+        const float th = listBottom - listTop;
+        const float bh = std::max(8.0f * dpi, th * vis / static_cast<float>(total));
+        const float by = listTop + (th - bh) * folderTrackScrollSmooth_ / static_cast<float>(maxScr);
+        dl->AddRectFilled(ImVec2(x + w - 4.0f * dpi, by), ImVec2(x + w - 2.0f * dpi, by + bh), col32(p.border));
+    }
+
+    if (hoverOrigIdx >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        nav.setFocus(Panel::Playlist);
+        folderTrackSel_ = hoverOrigIdx;
+    }
+    if (hoverOrigIdx >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        actions.playFolderTrack(folderDisplayTracks_, static_cast<std::size_t>(hoverOrigIdx));
+    }
+    if (hoverOrigIdx >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        nav.setFocus(Panel::Playlist);
+        folderTrackSel_ = hoverOrigIdx;
+        const FolderTrackRef& ref = folderDisplayTracks_[static_cast<std::size_t>(hoverOrigIdx)];
+        ctxPath_ = ref.path;
+        ctxSubtrack_ = ref.subtrack;
+        ctxExplicitSubtrack_ = ref.explicitSubtrack;
+        openDialog(DlgKind::FolderTrackMenu, static_cast<std::size_t>(hoverOrigIdx), {}, io.MousePos);
+    }
 }
 
 namespace {
@@ -435,7 +705,8 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
 {
     const Palette& p = palette();
     if (!beginPanel("##playlist", x, y, w, h)) { ImGui::End(); return; }
-    const bool compact = view.settings && view.settings->ui.layout == settings::UiLayout::Compact;
+    const bool compact = view.settings && (view.settings->ui.layout == settings::UiLayout::Compact ||
+                                           view.settings->ui.layout == settings::UiLayout::PianoRoll);
     const float baseLh = ImGui::GetTextLineHeight(); // przed zmiana skali czcionki: geometria kolumn nie zalezy od fontScalePlaylist
     const float plScale = (view.settings && view.settings->ui.fontScalePlaylist > 0.0f)
                               ? view.settings->ui.fontScalePlaylist
@@ -471,40 +742,104 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
     if (pl) std::snprintf(title, sizeof title, "%s  %lld", tr(Str::PanelPlaylist), n);
     else std::snprintf(title, sizeof title, "%s", tr(Str::PanelPlaylist));
     const float bar = drawFrame(dl, title, focused);
+    // Przycisk filtra [F] / [X] po prawej stronie paska tytulu panelu.
+    const char* fLbl = plFilterOpen_ ? "X" : "F";
+    const float fBtnW = ImGui::CalcTextSize("F").x + 10.0f * dpi;
+    const ImVec2 fBtnA(wp.x + w - fBtnW - 4.0f * dpi, wp.y + dpi), fBtnB(wp.x + w - 4.0f * dpi, wp.y + bar - dpi);
+    const bool fBtnHov = ImGui::IsMouseHoveringRect(fBtnA, fBtnB);
+    dl->AddRectFilled(fBtnA, fBtnB, col32(plFilterOpen_ ? withAlpha(p.accent, 0.25f) : (fBtnHov ? p.gridBeat : p.panel)));
+    dl->AddRect(fBtnA, fBtnB, col32(plFilterOpen_ ? p.accent : (fBtnHov ? p.focusBorder : p.border)));
+    dl->AddText(ImVec2(fBtnA.x + (fBtnW - ImGui::CalcTextSize(fLbl).x) * 0.5f, wp.y + 2.0f * dpi),
+                col32(plFilterOpen_ || fBtnHov ? p.accent : p.text), fLbl);
+    if (fBtnHov) {
+        ImGui::SetTooltip("%s", tr(Str::FilterTip));
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            plFilterOpen_ = !plFilterOpen_;
+            if (plFilterOpen_) plFilterFocus_ = true;
+            else plFilterBuf_[0] = '\0';
+        }
+    }
     if (focused) {
         const char* hint = tr(Str::PlHint);
         const float hw = ImGui::CalcTextSize(hint).x;
-        if (hw + ImGui::CalcTextSize(title).x + lh * 3.0f < w)
-            dl->AddText(ImVec2(wp.x + w - hw - 8.0f * dpi, wp.y + 2.0f * dpi), col32(p.text), hint);
+        if (hw + ImGui::CalcTextSize(title).x + fBtnW + lh * 4.0f < w)
+            dl->AddText(ImVec2(fBtnA.x - hw - 8.0f * dpi, wp.y + 2.0f * dpi), col32(p.text), hint);
     }
 
-    // W ukladzie Compact (gorny pas): [przyciski po lewej] | [Foldery 1/3] | [Playlista 2/3].
-    // Szerokosc kolumn liczona z bazowego baseLh, zeby zmiana rozmiaru czcionki nie przestawiala ramek.
-    const bool sideBySide = compact && w >= baseLh * 24.0f;
-    const float ctrlW = sideBySide ? std::clamp(w * 0.27f, baseLh * 9.0f, baseLh * 18.0f) : w;
+    // Opcjonalny pasek filtra (Ctrl+F) nad trescia panelu (filtruje katalog i playliste naraz).
+    float filterBarH = 0.0f;
+    if (plFilterOpen_) {
+        filterBarH = lh + 6.0f * dpi;
+        const float fy = wp.y + bar + 2.0f * dpi;
+        ImGui::SetCursorScreenPos(ImVec2(wp.x + 4.0f * dpi, fy));
+        ImGui::SetNextItemWidth(std::max(40.0f, w - 8.0f * dpi));
+        if (plFilterFocus_) {
+            ImGui::SetKeyboardFocusHere();
+            plFilterFocus_ = false;
+        }
+        ImGui::InputTextWithHint("##plfilter", tr(Str::FilterPlaceholder), plFilterBuf_, sizeof(plFilterBuf_));
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            plFilterBuf_[0] = '\0';
+            plFilterOpen_ = false;
+        }
+    }
 
-    // ---- sterowanie ----
+    // W ukladzie Compact (gorny pas): [Foldery ~24%] | [Utwory z katalogu ~37%] | [Wlasciwa playlista ~39%].
+    // W ukladzie Classic: zakladki [Katalog] | [Playlista].
+    const bool sideBySide = compact && w >= baseLh * 24.0f;
     const bool hasLists = pl != nullptr;
     auto viaPad = [&] { return navActivated_ && nav.lastInputWasPad(); };
-    float flowBottom = wp.y + bar + 3.0f * dpi;
+    const float bodyTop = wp.y + bar + 2.0f * dpi + filterBarH;
+    const float listBottom = wp.y + h - 3.0f * dpi;
+    const float bodyH = std::max(1.0f, listBottom - bodyTop);
+    bool hoverSubPane = false;
+    float lx0 = wp.x + 2.0f * dpi;
+    float listTop = bodyTop;
 
     if (sideBySide) {
-        // Estetyczna siatka wiekszych przyciskow wypelniajaca lewa kolumne od krawedzi do katalogow.
-        const float cx0 = wp.x + 5.0f * dpi;
-        const float cx1 = wp.x + ctrlW - 5.0f * dpi;
-        const float cw = std::max(1.0f, cx1 - cx0);
-        const float topY = wp.y + bar + 5.0f * dpi;
-        const float botY = wp.y + h - 5.0f * dpi;
-        const float gapY = 5.0f * dpi;
-        const float gapX = 5.0f * dpi;
-        const int numRows = view.scan.active ? 6 : 5;
-        const float availH = std::max(lh * 5.0f, botY - topY - gapY * static_cast<float>(numRows - 1));
-        const float nameRowH = std::clamp(availH * 0.24f, lh * 1.65f, lh * 2.5f);
-        const float btnRowH = std::clamp((availH - nameRowH) / static_cast<float>(numRows - 1), lh * 1.45f, lh * 2.2f);
+        const float innerX = wp.x + 3.0f * dpi;
+        const float innerW = std::max(1.0f, w - 6.0f * dpi);
+        const float foldersW = std::floor(innerW * 0.24f);
+        const float folderTracksW = std::floor(innerW * 0.37f);
+        const float plColX = innerX + foldersW + folderTracksW + 6.0f * dpi;
+        const float plColW = std::max(1.0f, (wp.x + w - 3.0f * dpi) - plColX);
+
+        // Kolumna 1: Foldery
+        if (foldersW >= lh * 6.0f && bodyH >= lh * 3.0f) {
+            if (ImGui::IsMouseHoveringRect(ImVec2(innerX, bodyTop), ImVec2(innerX + foldersW, listBottom)))
+                hoverSubPane = true;
+            drawQuickFolders(nav, view, actions, innerX, bodyTop, foldersW - 2.0f * dpi, bodyH);
+        }
+        const float sep1X = innerX + foldersW + dpi;
+        dl->AddLine(ImVec2(sep1X, bodyTop), ImVec2(sep1X, listBottom), col32(p.border));
+
+        // Kolumna 2: Utwory z zaznaczonego katalogu (odtwarzanie bezposrednie + prawy klik -> dodaj do playlisty)
+        const float ftX = sep1X + 2.0f * dpi;
+        if (folderTracksW >= lh * 6.0f && bodyH >= lh * 3.0f) {
+            if (ImGui::IsMouseHoveringRect(ImVec2(ftX, bodyTop), ImVec2(ftX + folderTracksW, listBottom)))
+                hoverSubPane = true;
+            drawFolderTracks(nav, view, actions, ftX, bodyTop, folderTracksW - 2.0f * dpi, bodyH);
+        }
+        const float sep2X = ftX + folderTracksW + dpi;
+        dl->AddLine(ImVec2(sep2X, bodyTop), ImVec2(sep2X, listBottom), col32(p.border));
+
+        // Kolumna 3: Wlasciwa playlista (czytelny naglowek + rowna, estetyczna siatka 2 rzedow przyciskow + lista)
+        const bool plActiveSource = view.playbackSource == PlaybackSource::Playlist;
+        const float plHdrH = std::max(lh * 1.48f, lh + 6.0f * dpi);
+        dl->AddRectFilled(ImVec2(plColX, bodyTop), ImVec2(plColX + plColW, bodyTop + plHdrH),
+                          col32(plActiveSource ? p.focusHeader : p.panelHeader));
+        dl->AddRect(ImVec2(plColX, bodyTop), ImVec2(plColX + plColW, listBottom),
+                    col32(plActiveSource ? p.accent : p.border));
+
         ImFont* font = ImGui::GetFont();
         const float baseFontSize = ImGui::GetFontSize();
-        const float nameFontSize = baseFontSize * 1.25f;
-        const float btnFontSize = baseFontSize * 1.12f;
+        const float hdrFontSize = baseFontSize * 1.12f;
+        const float btnFontSize = baseFontSize * 1.04f;
+        const float gapX = 3.0f * dpi;
+        const float gapY = 3.0f * dpi;
+        const float gx0 = plColX + 3.0f * dpi;
+        const float gx1 = plColX + plColW - 3.0f * dpi;
+        const float gw = std::max(1.0f, gx1 - gx0);
 
         auto gridBtn = [&](int r, int c, ImVec2 a, ImVec2 b, const std::string& label, float fsize,
                            bool enabled, bool active = false, const char* tip = nullptr) {
@@ -515,7 +850,7 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
             dl->AddRect(a, b, col32(hover ? p.focusBorder : (active ? p.accent : p.border)));
             const ImVec2 ts = font->CalcTextSizeA(fsize, FLT_MAX, 0.0f, label.c_str());
             dl->PushClipRect(a, b, true);
-            const float tx = a.x + std::max(4.0f * dpi, (b.x - a.x - ts.x) * 0.5f);
+            const float tx = a.x + std::max(3.0f * dpi, (b.x - a.x - ts.x) * 0.5f);
             const float ty = a.y + (b.y - a.y - ts.y) * 0.5f;
             dl->AddText(font, fsize, ImVec2(tx, ty),
                         col32(!enabled ? withAlpha(p.textDim, 0.45f) : (active || hover ? p.accent : p.text)),
@@ -529,120 +864,176 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
             return clicked || act;
         };
 
-        // Wiersz 0: [<] [  1/10 Playlista 1  ] [>] na cala szerokosc kolumny.
-        float ry = topY;
-        const float arrowW = std::clamp(nameRowH * 1.15f, lh * 1.8f, cw * 0.18f);
-        if (gridBtn(0, 0, ImVec2(cx0, ry), ImVec2(cx0 + arrowW, ry + nameRowH), "<", nameFontSize,
-                    listCount > 1, false, tr(Str::PlPrevList))) {
-            nav.setFocus(Panel::Playlist);
-            actions.selectPlaylist((ai + listCount - 1) % listCount);
-        }
+        // Naglowek wlasciwej playlisty: [<] [  1/N Nazwa  ] [>]
         {
-            const ImVec2 na(cx0 + arrowW + gapX, ry), nb(cx1 - arrowW - gapX, ry + nameRowH);
-            dl->AddRectFilled(na, nb, col32(p.panel));
-            dl->AddRect(na, nb, col32(p.border));
+            const float arrowW = std::clamp(plHdrH * 1.15f, lh * 1.6f, gw * 0.14f);
+            if (gridBtn(0, 0, ImVec2(gx0, bodyTop + dpi), ImVec2(gx0 + arrowW, bodyTop + plHdrH - dpi),
+                        "<", hdrFontSize, listCount > 1, false, tr(Str::PlPrevList))) {
+                nav.setFocus(Panel::Playlist);
+                actions.selectPlaylist((ai + listCount - 1) % listCount);
+            }
+            const ImVec2 na(gx0 + arrowW + gapX, bodyTop + dpi);
+            const ImVec2 nb(gx1 - arrowW - gapX, bodyTop + plHdrH - dpi);
+            const bool hovName = listCount > 1 && ImGui::IsMouseHoveringRect(na, nb);
+            dl->AddRectFilled(na, nb, col32(hovName ? p.gridBeat : p.panel));
+            dl->AddRect(na, nb, col32(hovName ? p.focusBorder : p.border));
             std::string nm = hasLists ? sanitizeForDisplay(pl->name) : std::string("-");
-            char pos[24];
+            char pos[32];
             std::snprintf(pos, sizeof pos, "%zu/%zu  ", hasLists ? ai + 1 : 0, listCount);
             const std::string full = std::string(pos) + nm;
-            const ImVec2 ts = font->CalcTextSizeA(nameFontSize, FLT_MAX, 0.0f, full.c_str());
+            const ImVec2 ts = font->CalcTextSizeA(hdrFontSize, FLT_MAX, 0.0f, full.c_str());
             dl->PushClipRect(ImVec2(na.x + 4.0f * dpi, na.y), ImVec2(nb.x - 4.0f * dpi, nb.y), true);
-            const float tx = na.x + std::max(6.0f * dpi, (nb.x - na.x - ts.x) * 0.5f);
+            const float tx = na.x + std::max(4.0f * dpi, (nb.x - na.x - ts.x) * 0.5f);
             const float ty = na.y + (nb.y - na.y - ts.y) * 0.5f;
-            dl->AddText(font, nameFontSize, ImVec2(tx, ty), col32(p.accent), full.c_str());
+            dl->AddText(font, hdrFontSize, ImVec2(tx, ty), col32(plActiveSource || hovName ? p.accent : p.text), full.c_str());
             dl->PopClipRect();
-        }
-        if (gridBtn(0, 1, ImVec2(cx1 - arrowW, ry), ImVec2(cx1, ry + nameRowH), ">", nameFontSize,
-                    listCount > 1, false, tr(Str::PlNextList))) {
-            nav.setFocus(Panel::Playlist);
-            actions.selectPlaylist((ai + 1) % listCount);
+            if (hovName) {
+                ImGui::SetTooltip("%s", tr(Str::DlgSelectList));
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    nav.setFocus(Panel::Playlist);
+                    openDialog(DlgKind::SelectPlaylist, ai, {}, ImVec2(na.x, nb.y + 2.0f * dpi));
+                    dlg_.sel = static_cast<int>(ai);
+                }
+            }
+            if (gridBtn(0, 1, ImVec2(gx1 - arrowW, bodyTop + dpi), ImVec2(gx1, bodyTop + plHdrH - dpi),
+                        ">", hdrFontSize, listCount > 1, false, tr(Str::PlNextList))) {
+                nav.setFocus(Panel::Playlist);
+                actions.selectPlaylist((ai + 1) % listCount);
+            }
         }
 
-        // Wiersz 1: [+] [Nazwa] [Usun] (3 rowne przyciski)
-        ry += nameRowH + gapY;
+        // 2 estetyczne, rowne wiersze przyciskow na cala szerokosc kolumny playlisty.
+        const float btnRowH = std::max(lh * 1.42f, lh + 5.0f * dpi);
+        float ry = bodyTop + plHdrH + gapY;
+        // Wiersz 1: [+] [Nazwa] [Wyczysc] [Usun] [M3U wej.] [M3U wyj.]
         {
-            const float w3 = (cw - 2.0f * gapX) / 3.0f;
-            if (gridBtn(0, 2, ImVec2(cx0, ry), ImVec2(cx0 + w3, ry + btnRowH), "+", btnFontSize,
+            const float plusW = std::clamp(btnRowH * 1.25f, lh * 1.6f, gw * 0.12f);
+            const float remW = std::max(1.0f, gw - plusW - 5.0f * gapX);
+            const float w5 = remW / 5.0f;
+            float cx = gx0;
+            if (gridBtn(0, 2, ImVec2(cx, ry), ImVec2(cx + plusW, ry + btnRowH), "+", btnFontSize,
                         hasLists, false, tr(Str::PlNew))) {
                 nav.setFocus(Panel::Playlist);
                 char nm[96];
                 std::snprintf(nm, sizeof nm, "%s %zu", tr(Str::DefaultListName), listCount + 1);
                 openDialog(DlgKind::NewList, 0, nm);
             }
-            if (gridBtn(0, 3, ImVec2(cx0 + w3 + gapX, ry), ImVec2(cx0 + 2.0f * w3 + gapX, ry + btnRowH),
-                        tr(Str::PlRename), btnFontSize, hasLists)) {
+            cx += plusW + gapX;
+            if (gridBtn(0, 3, ImVec2(cx, ry), ImVec2(cx + w5, ry + btnRowH), tr(Str::PlRename), btnFontSize, hasLists)) {
                 nav.setFocus(Panel::Playlist);
                 openDialog(DlgKind::RenameList, ai, pl->name);
             }
-            if (gridBtn(0, 4, ImVec2(cx0 + 2.0f * (w3 + gapX), ry), ImVec2(cx1, ry + btnRowH),
-                        tr(Str::PlDelete), btnFontSize, listCount > 1)) {
+            cx += w5 + gapX;
+            if (gridBtn(0, 4, ImVec2(cx, ry), ImVec2(cx + w5, ry + btnRowH), tr(Str::PlClear), btnFontSize, n > 0)) {
+                nav.setFocus(Panel::Playlist);
+                openDialog(DlgKind::ClearList, ai);
+            }
+            cx += w5 + gapX;
+            if (gridBtn(0, 5, ImVec2(cx, ry), ImVec2(cx + w5, ry + btnRowH), tr(Str::PlDelete), btnFontSize, listCount > 1)) {
                 nav.setFocus(Panel::Playlist);
                 openDialog(DlgKind::DeleteList, ai);
             }
-        }
-
-        // Wiersz 2: [Losuj (F7)] [Powtarzaj: ...] (2 rowne przyciski)
-        ry += btnRowH + gapY;
-        const float w2 = (cw - gapX) * 0.5f;
-        if (gridBtn(1, 0, ImVec2(cx0, ry), ImVec2(cx0 + w2, ry + btnRowH), tr(Str::PlShuffle), btnFontSize, n > 1)) {
-            nav.setFocus(Panel::Playlist);
-            actions.shufflePlaylist();
-        }
-        {
-            using playlist::RepeatMode;
-            const Str rs = view.repeat == RepeatMode::Off ? Str::PlRepeatOff
-                           : view.repeat == RepeatMode::One ? Str::PlRepeatOne : Str::PlRepeatAll;
-            if (gridBtn(1, 1, ImVec2(cx0 + w2 + gapX, ry), ImVec2(cx1, ry + btnRowH), tr(rs), btnFontSize,
-                        true, view.repeat != RepeatMode::Off, tr(Str::PlRepeatTip))) {
+            cx += w5 + gapX;
+            if (gridBtn(1, 4, ImVec2(cx, ry), ImVec2(cx + w5, ry + btnRowH), tr(Str::PlImport), btnFontSize, hasLists)) {
                 nav.setFocus(Panel::Playlist);
-                actions.setRepeat(view.repeat == RepeatMode::Off ? RepeatMode::All
-                                  : view.repeat == RepeatMode::All ? RepeatMode::One : RepeatMode::Off);
+                openPicker(BrowserMode::ImportM3u, view, actions, viaPad());
+            }
+            cx += w5 + gapX;
+            if (gridBtn(1, 5, ImVec2(cx, ry), ImVec2(gx1, ry + btnRowH), tr(Str::PlExport), btnFontSize, n > 0)) {
+                nav.setFocus(Panel::Playlist);
+                openPicker(BrowserMode::ExportM3u, view, actions, viaPad());
             }
         }
-
-        // Wiersz 3: [+ Pliki] [+ Folder]
+        // Wiersz 2: [Losuj] [Powtarzaj: ...] [+ Pliki] [+ Folder]
         ry += btnRowH + gapY;
-        if (gridBtn(1, 2, ImVec2(cx0, ry), ImVec2(cx0 + w2, ry + btnRowH), tr(Str::PlAddFiles), btnFontSize,
-                    hasLists, false, tr(Str::BtnOpen))) {
-            nav.setFocus(Panel::Playlist);
-            openPicker(BrowserMode::AddFiles, view, actions, viaPad());
+        {
+            const float availW = std::max(1.0f, gw - 3.0f * gapX);
+            const float wShuf = availW * 0.23f;
+            const float wRep = availW * 0.33f;
+            const float wAdd = availW * 0.22f;
+            float cx = gx0;
+            if (gridBtn(1, 0, ImVec2(cx, ry), ImVec2(cx + wShuf, ry + btnRowH), tr(Str::PlShuffle), btnFontSize, n > 1)) {
+                nav.setFocus(Panel::Playlist);
+                actions.shufflePlaylist();
+            }
+            cx += wShuf + gapX;
+            {
+                using playlist::RepeatMode;
+                const Str rs = view.repeat == RepeatMode::Off ? Str::PlRepeatOff
+                               : view.repeat == RepeatMode::One ? Str::PlRepeatOne : Str::PlRepeatAll;
+                if (gridBtn(1, 1, ImVec2(cx, ry), ImVec2(cx + wRep, ry + btnRowH), tr(rs), btnFontSize,
+                            true, view.repeat != RepeatMode::Off, tr(Str::PlRepeatTip))) {
+                    nav.setFocus(Panel::Playlist);
+                    actions.setRepeat(view.repeat == RepeatMode::Off ? RepeatMode::All
+                                      : view.repeat == RepeatMode::All ? RepeatMode::One : RepeatMode::Off);
+                }
+            }
+            cx += wRep + gapX;
+            if (gridBtn(1, 2, ImVec2(cx, ry), ImVec2(cx + wAdd, ry + btnRowH), tr(Str::PlAddFiles), btnFontSize,
+                        hasLists, false, tr(Str::BtnOpen))) {
+                nav.setFocus(Panel::Playlist);
+                openPicker(BrowserMode::AddFiles, view, actions, viaPad());
+            }
+            cx += wAdd + gapX;
+            if (gridBtn(1, 3, ImVec2(cx, ry), ImVec2(gx1, ry + btnRowH), tr(Str::PlAddFolder), btnFontSize, hasLists)) {
+                nav.setFocus(Panel::Playlist);
+                openPicker(BrowserMode::AddFolder, view, actions, viaPad());
+            }
         }
-        if (gridBtn(1, 3, ImVec2(cx0 + w2 + gapX, ry), ImVec2(cx1, ry + btnRowH), tr(Str::PlAddFolder), btnFontSize,
-                    hasLists)) {
-            nav.setFocus(Panel::Playlist);
-            openPicker(BrowserMode::AddFolder, view, actions, viaPad());
-        }
-
-        // Wiersz 4: [M3U wej.] [M3U wyj.]
         ry += btnRowH + gapY;
-        if (gridBtn(1, 4, ImVec2(cx0, ry), ImVec2(cx0 + w2, ry + btnRowH), tr(Str::PlImport), btnFontSize, hasLists)) {
-            nav.setFocus(Panel::Playlist);
-            openPicker(BrowserMode::ImportM3u, view, actions, viaPad());
-        }
-        if (gridBtn(1, 5, ImVec2(cx0 + w2 + gapX, ry), ImVec2(cx1, ry + btnRowH), tr(Str::PlExport), btnFontSize, n > 0)) {
-            nav.setFocus(Panel::Playlist);
-            openPicker(BrowserMode::ExportM3u, view, actions, viaPad());
-        }
-
         if (view.scan.active) {
-            ry += btnRowH + gapY;
             char sb[128];
             std::snprintf(sb, sizeof sb, tr(Str::PlScanning), static_cast<unsigned long long>(view.scan.files),
                           static_cast<unsigned long long>(view.scan.dirs));
-            const float cancelW = std::min(cw * 0.35f, lh * 6.0f);
-            clippedText(dl, cx0, cx1 - cancelW - gapX, ry + (btnRowH - lh) * 0.5f, col32(p.notice), sb);
-            if (gridBtn(1, 6, ImVec2(cx1 - cancelW, ry), ImVec2(cx1, ry + btnRowH), tr(Str::PlCancel), btnFontSize, true))
+            const float cancelW = std::min(gw * 0.32f, lh * 6.0f);
+            clippedText(dl, gx0, gx1 - cancelW - gapX, ry + (btnRowH - lh) * 0.5f, col32(p.notice), sb);
+            if (gridBtn(1, 6, ImVec2(gx1 - cancelW, ry), ImVec2(gx1, ry + btnRowH), tr(Str::PlCancel), btnFontSize, true))
                 actions.cancelScan();
+            ry += btnRowH + gapY;
         }
-        flowBottom = ry + btnRowH;
+        dl->AddLine(ImVec2(plColX + dpi, ry - dpi), ImVec2(plColX + plColW - dpi, ry - dpi), col32(p.border));
+        lx0 = plColX + 2.0f * dpi;
+        listTop = ry + dpi;
     } else {
+        // Uklad Classic: przelacznik [Katalog] | [Playlista] na gorze panelu.
+        const float tabH = lh + 4.0f * dpi;
+        const float tabW = (w - 10.0f * dpi) * 0.5f;
+        const ImVec2 t1a(wp.x + 4.0f * dpi, bodyTop), t1b(wp.x + 4.0f * dpi + tabW, bodyTop + tabH);
+        const ImVec2 t2a(t1b.x + 2.0f * dpi, bodyTop), t2b(wp.x + w - 4.0f * dpi, bodyTop + tabH);
+        auto drawTab = [&](ImVec2 a, ImVec2 b, const char* lbl, bool active) {
+            const bool hov = ImGui::IsMouseHoveringRect(a, b);
+            dl->AddRectFilled(a, b, col32(active ? withAlpha(p.accent, 0.24f) : (hov ? p.gridBeat : p.panelHeader)));
+            dl->AddRect(a, b, col32(active ? p.accent : (hov ? p.focusBorder : p.border)));
+            const ImVec2 ts = ImGui::CalcTextSize(lbl);
+            dl->AddText(ImVec2(a.x + std::max(4.0f * dpi, (b.x - a.x - ts.x) * 0.5f), a.y + 2.0f * dpi),
+                        col32(active || hov ? p.accent : p.text), lbl);
+            return hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+        };
+        if (drawTab(t1a, t1b, tr(Str::TabPlaylist), !classicShowFolders_)) { nav.setFocus(Panel::Playlist); classicShowFolders_ = false; }
+        if (drawTab(t2a, t2b, tr(Str::TabFolderBrowser), classicShowFolders_)) { nav.setFocus(Panel::Playlist); classicShowFolders_ = true; }
+
+        if (classicShowFolders_) {
+            const float fTop = bodyTop + tabH + 3.0f * dpi;
+            const float availH = std::max(1.0f, listBottom - fTop);
+            const float fldH = std::floor(availH * 0.42f);
+            drawQuickFolders(nav, view, actions, wp.x + 3.0f * dpi, fTop, w - 6.0f * dpi, fldH - 2.0f * dpi);
+            drawFolderTracks(nav, view, actions, wp.x + 3.0f * dpi, fTop + fldH + 2.0f * dpi, w - 6.0f * dpi,
+                             std::max(1.0f, availH - fldH - 2.0f * dpi));
+            pGrid_.reg(2, 0);
+            pGrid_.end();
+            fontGuard.~FontGuard();
+            fontGuard.pushed = false;
+            ImGui::End();
+            return;
+        }
+
         const float btnH = lh + 4.0f * dpi;
         ButtonFlow flow;
         flow.dl = dl;
         flow.x0 = wp.x + 4.0f * dpi;
-        flow.right = wp.x + ctrlW - 4.0f * dpi;
+        flow.right = wp.x + w - 4.0f * dpi;
         flow.cx = flow.x0;
-        flow.cy = wp.y + bar + 3.0f * dpi;
+        flow.cy = bodyTop + tabH + 3.0f * dpi;
         flow.h = btnH;
         flow.dpi = dpi;
         // Przycisk panelu: mysz albo potwierdzenie padem/klawiatura na zaznaczonym elemencie mapy fokusu.
@@ -678,7 +1069,11 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
             nav.setFocus(Panel::Playlist);
             openDialog(DlgKind::RenameList, ai, pl->name);
         }
-        if (btn(0, 4, tr(Str::PlDelete), listCount > 1)) {
+        if (btn(0, 4, tr(Str::PlClear), n > 0)) {
+            nav.setFocus(Panel::Playlist);
+            openDialog(DlgKind::ClearList, ai);
+        }
+        if (btn(0, 5, tr(Str::PlDelete), listCount > 1)) {
             nav.setFocus(Panel::Playlist);
             openDialog(DlgKind::DeleteList, ai);
         }
@@ -706,34 +1101,10 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
             flow.text(sb, w * 0.7f, col32(p.notice));
             if (btn(1, 6, tr(Str::PlCancel), true)) actions.cancelScan();
         }
-        flowBottom = flow.bottom();
+        listTop = flow.bottom() + 4.0f * dpi;
     }
     pGrid_.reg(2, 0);
     const bool listActive = focused && pGrid_.row == 2;
-
-    // ---- panel folderow (1/3 szerokosci obszaru playlisty, obok listy utworow) + lista utworow (2/3) ----
-    const float listTop = sideBySide ? (wp.y + bar + 2.0f * dpi) : (flowBottom + 4.0f * dpi);
-    const float listBottom = wp.y + h - 3.0f * dpi;
-    bool hoverFolders = false;
-    float lx0 = wp.x + 2.0f * dpi;
-    if (sideBySide) {
-        const float sepCtrlX = wp.x + ctrlW;
-        dl->AddLine(ImVec2(sepCtrlX, wp.y + bar + 2.0f * dpi), ImVec2(sepCtrlX, wp.y + h - 2.0f * dpi), col32(p.border));
-        const float rightAreaX = sepCtrlX + 3.0f * dpi;
-        const float rightAreaW = std::max(1.0f, (wp.x + w - 3.0f * dpi) - rightAreaX);
-        const float foldersW = std::floor(rightAreaW / 3.0f);
-        const float foldersH = std::max(1.0f, listBottom - listTop);
-        if (foldersW >= lh * 8.0f && foldersH >= lh * 3.0f) {
-            hoverFolders = ImGui::IsMouseHoveringRect(ImVec2(rightAreaX, listTop),
-                                                      ImVec2(rightAreaX + foldersW, listTop + foldersH));
-            drawQuickFolders(nav, view, actions, rightAreaX, listTop, foldersW - 3.0f * dpi, foldersH);
-            const float sepFldX = rightAreaX + foldersW;
-            dl->AddLine(ImVec2(sepFldX, listTop), ImVec2(sepFldX, listBottom), col32(p.border));
-            lx0 = sepFldX + 3.0f * dpi;
-        } else {
-            lx0 = rightAreaX;
-        }
-    }
     const float rowH = lh + 2.0f * dpi;
     plVisible_ = std::max(1, static_cast<int>((listBottom - listTop) / rowH));
     const float lx1 = wp.x + w - 6.0f * dpi;
@@ -784,7 +1155,7 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
             plScrollTarget_ = static_cast<float>(plScroll_);
         }
     }
-    if (ImGui::IsWindowHovered() && !hoverFolders && io.MouseWheel != 0.0f) {
+    if (ImGui::IsWindowHovered() && !hoverSubPane && io.MouseWheel != 0.0f) {
         plScrollTarget_ -= io.MouseWheel;
     }
     plScrollTarget_ = std::clamp(plScrollTarget_, 0.0f, static_cast<float>(maxScroll));
@@ -802,6 +1173,18 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
     plScrollSmooth_ = std::clamp(plScrollSmooth_, 0.0f, static_cast<float>(maxScroll));
 
     const format::Gd3Language gl = jp(view) ? format::Gd3Language::Jp : format::Gd3Language::En;
+    const std::string plFilterNeedle = lowerAscii(std::string(plFilterBuf_));
+    std::vector<long long> plVisIndices;
+    if (!plFilterNeedle.empty()) {
+        plVisIndices.reserve(static_cast<std::size_t>(n));
+        for (long long i = 0; i < n; ++i) {
+            const playlist::Entry& e = pl->entries[static_cast<std::size_t>(i)];
+            const std::string t = entryTitle(e, view.meta, gl);
+            if (containsNoCase(t, plFilterNeedle) || containsNoCase(pathToUtf8Str(e.path.filename()), plFilterNeedle))
+                plVisIndices.push_back(i);
+        }
+    }
+    const long long shownCount = plFilterNeedle.empty() ? n : static_cast<long long>(plVisIndices.size());
     const float numW = ImGui::CalcTextSize(n >= 1000 ? "0000" : "000").x + 6.0f * dpi;
     const float lenW = ImGui::CalcTextSize("00:00").x + 8.0f * dpi;
     const int firstRow = std::max(0, static_cast<int>(std::floor(plScrollSmooth_)));
@@ -809,8 +1192,9 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
     int hoverRow = -1;
     dl->PushClipRect(ImVec2(lx0, listTop), ImVec2(lx1, listBottom), true);
     for (int r = 0; r <= plVisible_ + 1; ++r) {
-        const long long i = static_cast<long long>(firstRow) + r;
-        if (i >= n) break;
+        const long long vi = static_cast<long long>(firstRow) + r;
+        if (vi >= shownCount) break;
+        const long long i = plFilterNeedle.empty() ? vi : plVisIndices[static_cast<std::size_t>(vi)];
         const float ry = listTop + static_cast<float>(r) * rowH - subRowPx;
         if (ry + rowH < listTop || ry > listBottom) continue;
         const ImVec2 a(lx0, ry), b(lx1, ry + rowH);
@@ -818,7 +1202,7 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
         const bool hover = inClip && ImGui::IsMouseHoveringRect(a, b);
         if (hover) hoverRow = static_cast<int>(i);
         const bool isSel = i == plSel_;
-        const bool isCur = i == pl->cursor;
+        const bool isCur = i == pl->cursor && view.playbackSource == PlaybackSource::Playlist;
         if (isSel) dl->AddRectFilled(a, b, col32(listActive ? p.cursorCell : p.gridBar));
         else if (hover) dl->AddRectFilled(a, b, col32(p.gridBeat));
         const ImU32 tc = col32(isSel && listActive ? p.cursorText : (isCur ? p.playing : p.text));
@@ -857,7 +1241,7 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
     if (hoverRow >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
         nav.setFocus(Panel::Playlist);
         plSel_ = hoverRow;
-        openDialog(DlgKind::EntryMenu, static_cast<std::size_t>(hoverRow));
+        openDialog(DlgKind::EntryMenu, static_cast<std::size_t>(hoverRow), {}, io.MousePos);
         dragFrom_ = -1;
     }
     if (dragFrom_ >= 0) {

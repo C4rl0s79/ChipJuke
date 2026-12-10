@@ -160,6 +160,12 @@ TEST_SUITE("ui/playlist_panel")
         CHECK(f.act.log.empty());
 
         f.key(Action::ToggleSolo);
+        f.key(Action::Confirm);       // domyslnie "Nie": anuluje bezpiecznie
+        CHECK(f.screen.dialog() == PlayerScreen::DlgKind::None);
+        CHECK(f.act.log.empty());
+
+        f.key(Action::ToggleSolo);
+        f.key(Action::Right);         // "Tak"
         f.key(Action::Confirm);       // A
         CHECK(f.screen.dialog() == PlayerScreen::DlgKind::None);
         REQUIRE(f.act.log.size() == 1);
@@ -227,6 +233,10 @@ TEST_SUITE("ui/playlist_panel")
         f.key(Action::Back);
         CHECK(f.act.log.back() == "rename0:Jeden");   // anulowane: bez usuniecia
         f.key(Action::DeletePlaylist);
+        f.key(Action::Confirm);       // domyslnie "Nie": bez usuniecia
+        CHECK(f.act.log.back() == "rename0:Jeden");
+        f.key(Action::DeletePlaylist);
+        f.key(Action::Right);         // "Tak"
         f.key(Action::Confirm);
         CHECK(f.act.log.back() == "delete0");
     }

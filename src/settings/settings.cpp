@@ -146,8 +146,9 @@ constexpr std::array<const char*, 2> kGd3Langs = {"en", "jp"};
 constexpr std::array<const char*, 2> kNonLoopEnds = {"stop", "fadeOut"};
 constexpr std::array<const char*, 3> kRepeats = {"off", "one", "all"};
 constexpr std::array<const char*, 3> kScopeBars = {"small", "large", "hidden"};
-constexpr std::array<const char*, 2> kUiLayouts = {"classic", "compact"};
-constexpr std::array<const char*, 4> kMasterScopeViews = {"oscilloscope", "vu", "spectrum", "signal"};
+constexpr std::array<const char*, 3> kUiLayouts = {"classic", "compact", "pianoroll"};
+constexpr std::array<const char*, 5> kMasterScopeViews = {"oscilloscope", "vu", "spectrum", "signal", "rainbow_eq"};
+constexpr std::array<const char*, 3> kLpfModes = {"off", "lo", "high"};
 
 // Nazwa enuma do zapisu (wartosc spoza zakresu -> pierwsza, czyli domyslna).
 template <class E, std::size_t N>
@@ -280,7 +281,12 @@ Result<Settings> fromJson(std::string_view text, std::vector<Warning>* warnings,
             if (getFloat(c, *p, "volume", f)) s.playback.volume = f;
             getEnumByName(c, *p, "nonLoopEnd", kNonLoopEnds, s.playback.nonLoopEnd);
             getEnumByName(c, *p, "repeat", kRepeats, s.playback.repeat);
-            if (bool b = false; getBool(c, *p, "analogFilter", b)) s.playback.warmFilter = b;
+            if (!getEnumByName(c, *p, "lpfMode", kLpfModes, s.playback.lpfMode)) {
+                // Zgodnosc wsteczna ze starym polem analogFilter (1.3.0).
+                if (bool b = false; getBool(c, *p, "analogFilter", b))
+                    s.playback.lpfMode = b ? LpfMode::Lo : LpfMode::Off;
+            }
+            if (bool b = false; getBool(c, *p, "hpfFilter", b)) s.playback.hpfFilter = b;
             if (auto it = p->find("cores"); it != p->end()) {
                 if (!it->is_array()) c.warn("playback.cores is not an array, ignored");
                 else {
@@ -401,7 +407,8 @@ std::string toJson(const Settings& s)
                         {"volume", round3(s.playback.volume)},
                         {"nonLoopEnd", kNonLoopEnds[nl < kNonLoopEnds.size() ? nl : 0]},
                         {"repeat", enumName(kRepeats, s.playback.repeat)},
-                        {"analogFilter", s.playback.warmFilter},
+                        {"lpfMode", enumName(kLpfModes, s.playback.lpfMode)},
+                        {"hpfFilter", s.playback.hpfFilter},
                         {"cores", std::move(cores)}};
 
     root["ui"] = {{"language", s.ui.language == i18n::Language::En ? "en" : "pl"},

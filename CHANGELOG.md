@@ -3,6 +3,26 @@
 Format: [Keep a Changelog](https://keepachangelog.com/). Versioning: [Semantic Versioning](https://semver.org/).
 Pre-release suffixes (`-rc1`) are stored in `VGMPLAY_VERSION_SUFFIX` in `CMakeLists.txt`.
 
+## [1.4.0] - 2026-12-10
+
+### Added
+- **Piano Roll layout (`F10 -> Layout -> Piano Roll`)**: RetroBeat-style horizontal note lanes with color-coded rounded
+  channel cards on the left (channel name + waveform/type subtitle, active/inactive dimming, left-click Mute, right-click
+  Solo), vertical white playhead with dimmed past notes, bright upcoming notes, percussion pulse blocks for Noise/DPCM,
+  fixed per-track vertical pitch scaling, and **automatic 2-column split** (left/right halves + vertical scroll fallback)
+  for multi-channel tracks.
+- **Segmented Rainbow LED EQ (`EQ LED`)**: 32-band logarithmic FFT equalizer with rounded pill LED segments and a smooth
+  violet-to-green rainbow gradient, selected automatically in Piano Roll layout and also available in Classic and Compact
+  layouts via the bottom analyzer switcher (`ui.masterScopeView = "rainbow_eq"`).
+- **Separated Folder Track Browser and Playlist**: browse folders and play tracks directly without overwriting curated
+  playlists, with right-click context menus to add tracks or folders to the active playlist or create a new playlist,
+  plus a quick playlist picker and Clear Playlist button.
+- **Live search filter (`Ctrl+F`)** across both the folder track list and active playlist (`Esc` clears).
+- **Tabbed Settings dialog (`F10`)**: organized into *All*, *Audio*, *UI* and *Library* tabs, with expanded **LPF
+  (`off` / `lo 9.5 kHz` / `high 5.5 kHz`)** and **HPF (`180 Hz`)** output filter controls.
+- **Playback resilience**: automatic skipping of unavailable tracks during auto-advance and automatic audio output retry
+  if no audio device is available at startup.
+
 ## [1.3.0] - 2026-12-08
 
 ### Added

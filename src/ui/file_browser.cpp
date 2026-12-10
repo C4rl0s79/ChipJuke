@@ -931,6 +931,11 @@ BrowserOutcome FileBrowser::useHere()
         o.kind = BrowserOutcome::Kind::AddPaths;
         o.paths.push_back(dir_);
         return o;
+    case BrowserMode::SelectFoldersRoot:
+        if (dir_.empty() || loading_) return {};
+        o.kind = BrowserOutcome::Kind::SelectRoot;
+        o.paths.push_back(dir_);
+        return o;
     case BrowserMode::ExportM3u:
         if (dir_.empty() || loading_ || exportTarget_.empty()) return {};
         o.kind = BrowserOutcome::Kind::Export;

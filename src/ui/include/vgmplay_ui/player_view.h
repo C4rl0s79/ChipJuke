@@ -56,6 +56,14 @@ struct AudioDeviceItem {
     bool isDefault = false;
 };
 
+enum class PlaybackSource : std::uint8_t { Playlist = 0, FolderView = 1 };
+
+struct FolderTrackRef {
+    std::filesystem::path path;
+    std::uint16_t subtrack = 0;
+    bool explicitSubtrack = false;   // true: konkretna podsciezka pliku wielosciezkowego (NSF/MO3/SID...)
+};
+
 struct PlayerView {
     engine::TransportSnapshot transport;
     std::uint32_t sampleRate = 48000;   // czestotliwosc silnika (klatki -> sekundy)
@@ -100,6 +108,9 @@ struct PlayerView {
     bool audioNoOutput = false;          // [E3-sec] zadne urzadzenie nie dziala (cisza); app ponawia otwarcie
     bool audioFellBackToDefault = false; // [E3] zadanego urzadzenia nie znaleziono -> otwarto domyslne
     std::optional<Notice> notice;
+    PlaybackSource playbackSource = PlaybackSource::Playlist;
+    std::filesystem::path folderViewTrackPath;
+    std::uint16_t folderViewSubtrack = 0;
 
     [[nodiscard]] bool hasTrack() const { return track && info; }
 };
@@ -144,7 +155,10 @@ public:
     virtual void createPlaylist(const std::string&) {}
     virtual void renamePlaylist(std::size_t, const std::string&) {}
     virtual void deletePlaylist(std::size_t) {}
+    virtual void clearPlaylist() {}
     virtual void requestAddFolder() {}
+    virtual void requestSelectFoldersRoot() {}
+    virtual void setFoldersRoot(const std::filesystem::path&) {}
     virtual void requestImportM3u() {}
     virtual void requestExportM3u() {}
     virtual void cancelScan() {}
@@ -156,6 +170,10 @@ public:
     // [E4] Wybory z wbudowanej przegladarki plikow (pad). Sciezki sa dopiero WYBRANE przez uzytkownika; kontroler
     // sam waliduje je jak te z okna systemowego (rozszerzenia, UNC, skan folderu w tle).
     virtual void addPaths(std::vector<std::filesystem::path>) {}     // pliki i foldery -> aktywna playlista
+    virtual void playFolderTrack(const std::vector<FolderTrackRef>& /*folderTracks*/, std::size_t /*index*/) {}
+    virtual void addSingleTrackToPlaylist(const std::filesystem::path& /*path*/, std::uint16_t /*subtrack*/, bool /*explicitSubtrack*/) {}
+    virtual void requestMetaForPaths(std::vector<std::filesystem::path>) {}
+    virtual void addFolderAsNewPlaylist(const std::filesystem::path&) {}
     virtual void loadFolderToActivePlaylist(const std::filesystem::path&) {}   // laduje folder wg ustawienia (zastap aktywna / osobne playlisty)
     virtual void loadM3uToPlaylist(const std::filesystem::path&) {}            // .m3u/.m3u8 -> osobna playlista o nazwie pliku
     virtual void loadFileToPlaylist(const std::filesystem::path&) {}           // .mo3 -> osobna playlista o nazwie pliku

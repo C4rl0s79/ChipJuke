@@ -66,7 +66,7 @@ struct ControllerOptions {
 };
 
 // Prosby o okna systemowe (SDL) - obsluga w main/file_dialog; kontroler tylko prosi.
-enum class DialogRequest { AddFiles, AddFolder, ImportM3u, ExportM3u };
+enum class DialogRequest { AddFiles, AddFolder, SelectFoldersRoot, ImportM3u, ExportM3u };
 
 class AppController final : public ui::PlayerActions {
 public:
@@ -93,6 +93,8 @@ public:
     // wykonywane w pump() na watku UI, gdy playlisty sa wczytane.
     void submitPaths(std::vector<std::filesystem::path> paths);   // pliki i foldery -> aktywna playlista
     void submitFolder(const std::filesystem::path& folder);
+    void submitFoldersRoot(const std::filesystem::path& folder);
+    void recordRecentFolder(const std::filesystem::path& folder);
     void submitImportM3u(const std::filesystem::path& file);
     // overwrite=true: uzytkownik potwierdzil zastapienie w systemowym oknie zapisu (atomowa zamiana); false: wbudowana
     // przegladarka, nigdy nie nadpisuje (kolejna wolna nazwa).
@@ -138,7 +140,10 @@ public:
     void createPlaylist(const std::string& name) override;
     void renamePlaylist(std::size_t index, const std::string& name) override;
     void deletePlaylist(std::size_t index) override;
+    void clearPlaylist() override;
     void requestAddFolder() override;
+    void requestSelectFoldersRoot() override;
+    void setFoldersRoot(const std::filesystem::path& folder) override;
     void requestImportM3u() override;
     void requestExportM3u() override;
     void cancelScan() override;
@@ -147,6 +152,10 @@ public:
     void dismissNotice() override;
     void refreshAudioDevices() override;   // [E3] lista urzadzen odtwarzania (blokuje do ~100 ms)
     void addPaths(std::vector<std::filesystem::path> paths) override { submitPaths(std::move(paths)); }   // [E4]
+    void playFolderTrack(const std::vector<ui::FolderTrackRef>& folderTracks, std::size_t index) override;
+    void addSingleTrackToPlaylist(const std::filesystem::path& path, std::uint16_t subtrack, bool explicitSubtrack) override;
+    void requestMetaForPaths(std::vector<std::filesystem::path> paths) override;
+    void addFolderAsNewPlaylist(const std::filesystem::path& folder) override;
     void loadFolderToActivePlaylist(const std::filesystem::path& folder) override;
     void loadM3uToPlaylist(const std::filesystem::path& file) override;
     void loadFileToPlaylist(const std::filesystem::path& file) override;
@@ -329,6 +338,11 @@ private:
     std::optional<std::filesystem::path> pendingDefaultSubtrackPath_;
     std::optional<Restore> restore_;     // przewiniecie po TrackLoaded
     bool restoreActive_ = false;         // sesja jest wznawiana (nie nadpisuj session)
+    bool autoAdvancing_ = false;         // ostatnie ladowanie wyniklo z auto-przejscia (onTrackEnded)
+    unsigned consecutiveAutoErrors_ = 0; // limit kolejnych pominietych uszkodzonych plikow przy auto-przejsciu
+    ui::PlaybackSource playbackSource_ = ui::PlaybackSource::Playlist;
+    std::vector<ui::FolderTrackRef> folderViewTracks_;
+    std::int64_t folderViewCursor_ = -1;
     std::vector<ScanEntry> scans_;
     std::optional<ui::Notice> notice_;
     std::chrono::steady_clock::time_point noticeUntil_;

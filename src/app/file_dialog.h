@@ -12,6 +12,7 @@ namespace vgmplay::app {
 // Nie blokuja. Jedno okno naraz (kolejne wywolania w trakcie sa ignorowane).
 void showOpenFileDialog(SDL_Window* window, AppController& controller);     // wiele plikow -> playlista
 void showOpenFolderDialog(SDL_Window* window, AppController& controller);   // folder -> skan w tle
+void showSelectFoldersRootDialog(SDL_Window* window, AppController& controller);   // wybor folderu glownego biblioteki
 void showImportM3uDialog(SDL_Window* window, AppController& controller);
 void showExportM3uDialog(SDL_Window* window, AppController& controller);
 

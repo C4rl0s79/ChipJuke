@@ -22,7 +22,28 @@ using namespace detail;
 
 namespace {
 
-constexpr int kSettingsRows = 20;   // 0..17 jak wyzej, 18 rdzen YM2151, 19 cieply filtr analogowy
+constexpr int kSettingsRows = 21;   // 0..17 jak wyzej, 18 rdzen YM2151, 19 filtr LPF, 20 filtr HPF
+constexpr int kSettingsTabs = 4;    // 0 = Wszystkie, 1 = Audio, 2 = Wyglad, 3 = Biblioteka
+
+// Przypisanie wiersza ustawien do zakladki (1=Audio, 2=Wyglad, 3=Biblioteka).
+int settingsRowTab(int row)
+{
+    switch (row) {
+    case 0: case 1: case 2: case 3: case 4: case 18: case 19: case 20: return 1; // Audio i odtwarzanie
+    case 5: case 6: case 7: case 9: case 11: case 12: case 13: case 14: case 15: return 2; // Wyglad
+    case 8: case 10: case 16: case 17: return 3; // Biblioteka i sterowanie
+    default: return 1;
+    }
+}
+
+std::vector<int> settingsRowsForTab(int tab)
+{
+    std::vector<int> out;
+    out.reserve(kSettingsRows);
+    for (int i = 0; i < kSettingsRows; ++i)
+        if (tab == 0 || settingsRowTab(i) == tab) out.push_back(i);
+    return out;
+}
 constexpr std::uint32_t kFccNuked = 0x4E554B45u; // 'NUKE'
 
 bool isYm2151Nuked(const std::vector<CoreChoice>& cores)
@@ -67,16 +88,26 @@ std::string fmt1(const char* f, const char* a)
     return b;
 }
 
+bool entryIsCloud(const PlayerView& view, std::size_t index)
+{
+    if (!view.playlists || view.playlists->playlistCount() == 0 || !view.meta) return false;
+    const auto& l = view.playlists->playlist(view.playlists->activeIndex());
+    if (index >= l.entries.size()) return false;
+    const TrackDisplay* d = view.meta->find(l.entries[index].path);
+    return d && d->cloud;
+}
+
 } // namespace
 
-void PlayerScreen::openDialog(DlgKind k, std::size_t index, std::string text)
+void PlayerScreen::openDialog(DlgKind k, std::size_t index, std::string text, std::optional<ImVec2> anchor)
 {
     dlg_ = Dialog{};
     dlg_.kind = k;
     dlg_.index = index;
     dlg_.text = std::move(text);
     dlg_.focusText = k == DlgKind::NewList || k == DlgKind::RenameList || k == DlgKind::SetFoldersRoot;
-    dlg_.sel = k == DlgKind::DeleteList || k == DlgKind::DeleteEntry ? 1 : 0;   // NetworkConfirm: domyslnie "Nie"
+    dlg_.sel = 0;   // wszystkie dialogi potwierdzenia (Delete/Clear/Network): bezpiecznie domyslnie "Nie"
+    dlg_.anchor = anchor;
 }
 
 void PlayerScreen::closeDialog() { dlg_ = Dialog{}; }
@@ -89,6 +120,11 @@ void PlayerScreen::confirmDialog(const PlayerView& view, PlayerActions& actions)
     case DlgKind::NewList: actions.createPlaylist(d.text); break;
     case DlgKind::RenameList: actions.renamePlaylist(d.index, d.text); break;
     case DlgKind::DeleteList: actions.deletePlaylist(d.index); break;
+    case DlgKind::ClearList: actions.clearPlaylist(); break;
+    case DlgKind::SelectPlaylist:
+        if (view.playlists && d.sel >= 0 && static_cast<std::size_t>(d.sel) < view.playlists->playlistCount())
+            actions.selectPlaylist(static_cast<std::size_t>(d.sel));
+        break;
     case DlgKind::DeleteEntry: actions.removeEntry(d.index); break;
     case DlgKind::Report: actions.dismissNotice(); break;
     case DlgKind::NetworkConfirm:
@@ -98,20 +134,56 @@ void PlayerScreen::confirmDialog(const PlayerView& view, PlayerActions& actions)
             actions.applySettings(s);
         }
         break;
-    case DlgKind::EntryMenu:
+    case DlgKind::EntryMenu: {
+        const bool cloud = entryIsCloud(view, d.index);
         switch (d.sel) {
         case 0: actions.playEntry(d.index); break;
         case 1: actions.removeEntry(d.index); break;
         case 2:
             if (d.index > 0) { actions.moveEntry(d.index, d.index - 1); plSel_ = static_cast<long long>(d.index) - 1; }
             break;
-        case 4: actions.downloadEntry(d.index); break;
         case 3: {
             const std::size_t cnt = view.playlists && view.playlists->playlistCount()
                                         ? view.playlists->playlist(view.playlists->activeIndex()).entries.size() : 0;
             if (d.index + 1 < cnt) { actions.moveEntry(d.index, d.index + 1); plSel_ = static_cast<long long>(d.index) + 1; }
             break;
         }
+        case 4:
+            if (cloud) actions.downloadEntry(d.index);
+            break;
+        default: break;
+        }
+        break;
+    }
+    case DlgKind::FolderMenu:
+        switch (d.sel) {
+        case 0:
+            if (!ctxPath_.empty()) {
+                loadQuickFolders(ctxPath_, view);
+                requestFolderTracks(ctxPath_, view);
+            }
+            break;
+        case 1:
+            if (!ctxPath_.empty()) actions.addPaths({ctxPath_});
+            break;
+        case 2:
+            if (!ctxPath_.empty()) actions.addFolderAsNewPlaylist(ctxPath_);
+            break;
+        default: break;
+        }
+        break;
+    case DlgKind::FolderTrackMenu:
+        switch (d.sel) {
+        case 0:
+            if (d.index < folderDisplayTracks_.size())
+                actions.playFolderTrack(folderDisplayTracks_, d.index);
+            break;
+        case 1:
+            if (!ctxPath_.empty()) actions.addSingleTrackToPlaylist(ctxPath_, ctxSubtrack_, ctxExplicitSubtrack_);
+            break;
+        case 2:
+            if (ctxExplicitSubtrack_ && !ctxPath_.empty()) actions.addPaths({ctxPath_});
+            break;
         default: break;
         }
         break;
@@ -159,8 +231,13 @@ void PlayerScreen::changeSetting(int row, int dir, const PlayerView& view, Playe
         s.library.allowNetworkPaths = false;
         break;
     case 9: s.ui.showButtonHints = !s.ui.showButtonHints; break;
-    case 11: s.ui.layout = s.ui.layout == settings::UiLayout::Classic ? settings::UiLayout::Compact
-                                                                      : settings::UiLayout::Classic; break;
+    case 11: {
+        const int cur = static_cast<int>(s.ui.layout);
+        s.ui.layout = static_cast<settings::UiLayout>((cur + dir + 3) % 3);
+        if (s.ui.layout == settings::UiLayout::PianoRoll)
+            s.ui.masterScopeView = settings::MasterScopeView::RainbowEq;
+        break;
+    }
     case 12: s.ui.fontScaleTransport = stepPanelFontScale(s.ui.fontScaleTransport, dir); break;
     case 13: s.ui.fontScalePlaylist = stepPanelFontScale(s.ui.fontScalePlaylist, dir); break;
     case 14: s.ui.fontScaleTracker = stepPanelFontScale(s.ui.fontScaleTracker, dir); break;
@@ -173,8 +250,13 @@ void PlayerScreen::changeSetting(int row, int dir, const PlayerView& view, Playe
     case 18:
         setYm2151Nuked(s.playback.cores, !isYm2151Nuked(s.playback.cores));
         break;
-    case 19:
-        s.playback.warmFilter = !s.playback.warmFilter;
+    case 19: {
+        const int cur = static_cast<int>(s.playback.lpfMode);
+        s.playback.lpfMode = static_cast<LpfMode>((cur + dir + 3) % 3);
+        break;
+    }
+    case 20:
+        s.playback.hpfFilter = !s.playback.hpfFilter;
         break;
     default: return;
     }
@@ -194,13 +276,38 @@ void PlayerScreen::applyModal(const NavEvent& ev, const PlayerView& view, Player
 {
     if (bindingsOpen_) { applyBindings(ev, view, actions); return; }
     if (settingsOpen_ && dlg_.kind != DlgKind::NetworkConfirm && dlg_.kind != DlgKind::SetFoldersRoot) {
+        const std::vector<int> visRows = settingsRowsForTab(setTab_);
+        auto posInVis = [&]() -> int {
+            for (int i = 0; i < static_cast<int>(visRows.size()); ++i)
+                if (visRows[static_cast<std::size_t>(i)] == setSel_) return i;
+            return 0;
+        };
         switch (ev.action) {
         case Action::Back:
         case Action::ToggleSettings:
             if (!ev.repeat) settingsOpen_ = false;
             break;
-        case Action::Up: setSel_ = std::max(0, setSel_ - 1); break;
-        case Action::Down: setSel_ = std::min(kSettingsRows - 1, setSel_ + 1); break;
+        case Action::PrevTab:
+        case Action::NextTab:
+            if (!ev.repeat) {
+                setTab_ = (setTab_ + (ev.action == Action::NextTab ? 1 : kSettingsTabs - 1)) % kSettingsTabs;
+                const auto nextVis = settingsRowsForTab(setTab_);
+                if (!nextVis.empty()) setSel_ = nextVis.front();
+                setScroll_ = 0;
+            }
+            break;
+        case Action::Up:
+            if (!visRows.empty()) {
+                const int p = std::max(0, posInVis() - 1);
+                setSel_ = visRows[static_cast<std::size_t>(p)];
+            }
+            break;
+        case Action::Down:
+            if (!visRows.empty()) {
+                const int p = std::min(static_cast<int>(visRows.size()) - 1, posInVis() + 1);
+                setSel_ = visRows[static_cast<std::size_t>(p)];
+            }
+            break;
         case Action::Left: changeSetting(setSel_, -1, view, actions); break;
         case Action::Right: changeSetting(setSel_, +1, view, actions); break;
         case Action::Confirm:
@@ -208,8 +315,7 @@ void PlayerScreen::applyModal(const NavEvent& ev, const PlayerView& view, Player
             if (setSel_ == 0) { actions.refreshAudioDevices(); break; }   // odswiezenie listy urzadzen
             if (setSel_ == 10) { openBindings(view); break; }
             if (setSel_ == 16) {
-                openDialog(DlgKind::SetFoldersRoot, 0,
-                           view.settings ? view.settings->library.quickFoldersRoot : std::string());
+                openPicker(BrowserMode::SelectFoldersRoot, view, actions, nav_ && nav_->lastInputWasPad());
                 break;
             }
             activateSetting(setSel_, +1, view, actions);
@@ -227,21 +333,34 @@ void PlayerScreen::applyModal(const NavEvent& ev, const PlayerView& view, Player
         closeDialog();   // potwierdzenie (needsAck) wymaga Accept
         break;
     case Action::Confirm:
-        if ((dlg_.kind == DlgKind::DeleteList || dlg_.kind == DlgKind::DeleteEntry || dlg_.kind == DlgKind::NetworkConfirm) &&
+        if ((dlg_.kind == DlgKind::DeleteList || dlg_.kind == DlgKind::ClearList || dlg_.kind == DlgKind::DeleteEntry ||
+             dlg_.kind == DlgKind::NetworkConfirm) &&
             dlg_.sel == 0)
             closeDialog();   // "Nie"
         else confirmDialog(view, actions);
         break;
     case Action::Left:
     case Action::Right:
-        if (dlg_.kind == DlgKind::DeleteList || dlg_.kind == DlgKind::DeleteEntry || dlg_.kind == DlgKind::NetworkConfirm)
+        if (dlg_.kind == DlgKind::DeleteList || dlg_.kind == DlgKind::ClearList || dlg_.kind == DlgKind::DeleteEntry ||
+            dlg_.kind == DlgKind::NetworkConfirm)
             dlg_.sel = ev.action == Action::Left ? 0 : 1;
         break;
     case Action::Up:
-        if (dlg_.kind == DlgKind::EntryMenu) dlg_.sel = std::max(0, dlg_.sel - 1);
+        if (dlg_.kind == DlgKind::EntryMenu || dlg_.kind == DlgKind::SelectPlaylist ||
+            dlg_.kind == DlgKind::FolderMenu || dlg_.kind == DlgKind::FolderTrackMenu)
+            dlg_.sel = std::max(0, dlg_.sel - 1);
         break;
     case Action::Down:
-        if (dlg_.kind == DlgKind::EntryMenu) dlg_.sel = std::min(5, dlg_.sel + 1);
+        if (dlg_.kind == DlgKind::EntryMenu) {
+            const int maxIdx = entryIsCloud(view, dlg_.index) ? 5 : 4;
+            dlg_.sel = std::min(maxIdx, dlg_.sel + 1);
+        } else if (dlg_.kind == DlgKind::FolderMenu) {
+            dlg_.sel = std::min(3, dlg_.sel + 1);
+        } else if (dlg_.kind == DlgKind::FolderTrackMenu) {
+            dlg_.sel = std::min(ctxExplicitSubtrack_ ? 3 : 2, dlg_.sel + 1);
+        } else if (dlg_.kind == DlgKind::SelectPlaylist && view.playlists && view.playlists->playlistCount() > 0) {
+            dlg_.sel = std::min(static_cast<int>(view.playlists->playlistCount()) - 1, dlg_.sel + 1);
+        }
         break;
     default: break;
     }
@@ -259,7 +378,10 @@ void PlayerScreen::drawModal(NavInput& nav, const PlayerView& view, PlayerAction
         ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground;
     if (!ImGui::Begin("##modal", nullptr, flags)) { ImGui::End(); return; }
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), col32(p.overlay));
+    const bool isPopupMenu = dlg_.anchor.has_value() &&
+                             (dlg_.kind == DlgKind::EntryMenu || dlg_.kind == DlgKind::FolderMenu ||
+                              dlg_.kind == DlgKind::FolderTrackMenu || dlg_.kind == DlgKind::SelectPlaylist);
+    if (!isPopupMenu) dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), col32(p.overlay));
     if (bindingsOpen_) drawBindings(nav, view, actions, W, H);
     else if (settingsOpen_ && dlg_.kind != DlgKind::NetworkConfirm && dlg_.kind != DlgKind::SetFoldersRoot) drawSettings(view, actions, W, H);
     else if (dlg_.kind == DlgKind::None && browser_.isOpen()) drawBrowser(nav, view, actions, W, H);   // [E4]
@@ -274,19 +396,48 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
     const float dpi = ImGui::GetStyle().FontScaleDpi;
     const float lh = ImGui::GetTextLineHeight();
     const ImGuiIO& io = ImGui::GetIO();
-    const float rowH = std::min(lh * 1.45f, std::max(lh * 1.1f, (H - lh * 13.0f) / static_cast<float>(kSettingsRows)));
+    const std::vector<int> visRows = settingsRowsForTab(setTab_);
+    const float rowH = lh * 1.42f;
+    const float tabH = lh + 6.0f * dpi;
     const float bw = std::min(W - 8.0f * dpi, lh * 46.0f);
-    const float bh = std::min(H - 8.0f * dpi, lh * 1.8f + rowH * kSettingsRows + lh * 9.8f);
+    const float footerH = lh * 9.6f;
+    const float maxDialogH = std::max(lh * 14.0f, H - 8.0f * dpi);
+    const float idealListH = rowH * static_cast<float>(visRows.size());
+    const float bar = lh + 4.0f * dpi;
+    const float bh = std::min(maxDialogH, bar + tabH + lh * 0.8f + idealListH + footerH);
     const float x0 = (W - bw) * 0.5f;
     const float y0 = std::max(4.0f * dpi, (H - bh) * 0.5f);
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), col32(p.dialog));
     // Pasek tytulu i obramowanie.
-    const float bar = lh + 4.0f * dpi;
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bar), col32(p.focusHeader));
     dl->AddText(ImVec2(x0 + 6.0f * dpi, y0 + 2.0f * dpi), col32(p.text), tr(Str::SetTitle));
     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), col32(p.focusBorder), 0.0f, 0, 2.0f * dpi);
+
+    // Pasek zakladek: Wszystkie | Audio | Wyglad | Biblioteka (LB/RB lub klik).
+    const Str tabStrs[kSettingsTabs] = {Str::SetTabAll, Str::SetTabAudio, Str::SetTabUi, Str::SetTabLibrary};
+    const float tabY = y0 + bar + 3.0f * dpi;
+    const float tabGap = 4.0f * dpi;
+    const float tabW = (bw - 24.0f * dpi - tabGap * static_cast<float>(kSettingsTabs - 1)) / static_cast<float>(kSettingsTabs);
+    for (int t = 0; t < kSettingsTabs; ++t) {
+        const float tx0 = x0 + 12.0f * dpi + static_cast<float>(t) * (tabW + tabGap);
+        const ImVec2 ta(tx0, tabY), tb(tx0 + tabW, tabY + tabH);
+        const bool active = t == setTab_;
+        const bool hov = ImGui::IsMouseHoveringRect(ta, tb);
+        dl->AddRectFilled(ta, tb, col32(active ? withAlpha(p.accent, 0.25f) : (hov ? p.gridBeat : p.panelHeader)));
+        dl->AddRect(ta, tb, col32(active ? p.accent : (hov ? p.focusBorder : p.border)));
+        const char* lbl = tr(tabStrs[t]);
+        const ImVec2 ts = ImGui::CalcTextSize(lbl);
+        dl->AddText(ImVec2(ta.x + std::max(4.0f * dpi, (tabW - ts.x) * 0.5f), ta.y + (tabH - ts.y) * 0.5f),
+                    col32(active || hov ? p.accent : p.text), lbl);
+        if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            setTab_ = t;
+            const auto nv = settingsRowsForTab(setTab_);
+            if (!nv.empty()) setSel_ = nv.front();
+            setScroll_ = 0;
+        }
+    }
     if (!view.settings) {
-        clippedText(dl, x0 + 8.0f * dpi, x0 + bw - 8.0f * dpi, y0 + bar + 8.0f * dpi, col32(p.textDim), "-");
+        clippedText(dl, x0 + 8.0f * dpi, x0 + bw - 8.0f * dpi, tabY + tabH + 8.0f * dpi, col32(p.textDim), "-");
         return;
     }
     const settings::Settings& s = *view.settings;
@@ -326,7 +477,9 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
     rows.push_back({Str::SetHints, tr(s.ui.showButtonHints ? Str::SetHintsAlways : Str::SetHintsPadOnly), true});
     rows.push_back({Str::SetBindings, tr(Str::SetBindingsOpen), false});
     rows.push_back({Str::SetLayout,
-                    tr(s.ui.layout == settings::UiLayout::Compact ? Str::SetLayoutCompact : Str::SetLayoutClassic),
+                    tr(s.ui.layout == settings::UiLayout::PianoRoll ? Str::SetLayoutPianoRoll
+                       : s.ui.layout == settings::UiLayout::Compact ? Str::SetLayoutCompact
+                                                                    : Str::SetLayoutClassic),
                     true});
     rows.push_back({Str::SetFontTransport, formatPanelFontScale(s.ui.fontScaleTransport), true});
     rows.push_back({Str::SetFontPlaylist, formatPanelFontScale(s.ui.fontScalePlaylist), true});
@@ -342,25 +495,47 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
                            : Str::SetFolderModeReplace),
                     true});
     rows.push_back({Str::SetYm2151Core, isYm2151Nuked(s.playback.cores) ? "Nuked OPM" : "MAME", true});
-    rows.push_back({Str::SetWarmFilter, tr(s.playback.warmFilter ? Str::SetOn : Str::SetOff), true});
+    rows.push_back({Str::SetWarmFilter,
+                    tr(s.playback.lpfMode == LpfMode::High ? Str::SetLpfHigh
+                       : s.playback.lpfMode == LpfMode::Lo ? Str::SetLpfLo : Str::SetLpfOff),
+                    true});
+    rows.push_back({Str::SetHpfFilter, tr(s.playback.hpfFilter ? Str::SetFilterOn : Str::SetFilterOff), true});
 
-    float ry = y0 + bar + lh * 0.6f;
-    for (int i = 0; i < kSettingsRows; ++i) {
+    const float listTop = tabY + tabH + lh * 0.4f;
+    const float listBottom = y0 + bh - footerH;
+    const int visCap = std::max(1, static_cast<int>((listBottom - listTop) / rowH));
+    const int totalVis = static_cast<int>(visRows.size());
+    const int maxSetScroll = std::max(0, totalVis - visCap);
+    int selVisIdx = 0;
+    for (int vi = 0; vi < totalVis; ++vi)
+        if (visRows[static_cast<std::size_t>(vi)] == setSel_) { selVisIdx = vi; break; }
+    if (selVisIdx < setScroll_) setScroll_ = selVisIdx;
+    if (selVisIdx >= setScroll_ + visCap) setScroll_ = selVisIdx - visCap + 1;
+    if (maxSetScroll > 0 && ImGui::IsMouseHoveringRect(ImVec2(x0, listTop), ImVec2(x0 + bw, listBottom)) && io.MouseWheel != 0.0f) {
+        setScroll_ -= static_cast<int>(io.MouseWheel);
+    }
+    setScroll_ = std::clamp(setScroll_, 0, maxSetScroll);
+
+    float ry = listTop;
+    dl->PushClipRect(ImVec2(x0 + 2.0f * dpi, listTop), ImVec2(x0 + bw - 2.0f * dpi, listBottom), true);
+    for (int vi = setScroll_; vi < totalVis && vi < setScroll_ + visCap; ++vi) {
+        const int i = visRows[static_cast<std::size_t>(vi)];
         const Row& r = rows[static_cast<std::size_t>(i)];
-        const ImVec2 a(x0 + 3.0f * dpi, ry), b(x0 + bw - 3.0f * dpi, ry + rowH);
+        const ImVec2 a(x0 + 3.0f * dpi, ry), b(x0 + bw - (maxSetScroll > 0 ? 8.0f : 3.0f) * dpi, ry + rowH);
         const bool hover = ImGui::IsMouseHoveringRect(a, b);
         if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             setSel_ = i;
             if (i == 10) openBindings(view);
             else if (i == 16) {
-                openDialog(DlgKind::SetFoldersRoot, 0, s.library.quickFoldersRoot);
+                openPicker(BrowserMode::SelectFoldersRoot, view, actions, false);
             } else if (r.adjustable) {
                 const float mx = io.MousePos.x;
                 if (mx >= valX0) activateSetting(i, mx < (valX0 + valX1) * 0.5f ? -1 : +1, view, actions);
             }
         }
         // [E3-sec] kolko nie przelacza urzadzenia audio (0) ani sciezek sieciowych (8): przypadkowa zmiana jest kosztowna.
-        if (hover && r.adjustable && i != 0 && i != 8 && io.MouseWheel != 0.0f) changeSetting(i, io.MouseWheel > 0 ? +1 : -1, view, actions);
+        if (hover && r.adjustable && i != 0 && i != 8 && maxSetScroll == 0 && io.MouseWheel != 0.0f)
+            changeSetting(i, io.MouseWheel > 0 ? +1 : -1, view, actions);
         const bool isSel = i == setSel_;
         if (isSel) dl->AddRectFilled(a, b, col32(p.cursorCell));
         const ImU32 tc = col32(isSel ? p.cursorText : p.text);
@@ -370,7 +545,14 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
         clippedText(dl, valX0, valX1, ty, col32(isSel ? p.cursorText : (r.adjustable ? p.accent : p.textDim)), v.c_str());
         ry += rowH;
     }
-    ry += lh * 0.4f;
+    dl->PopClipRect();
+    if (maxSetScroll > 0) {
+        const float th = listBottom - listTop;
+        const float bhSb = std::max(10.0f * dpi, th * static_cast<float>(visCap) / static_cast<float>(totalVis));
+        const float bySb = listTop + (th - bhSb) * static_cast<float>(setScroll_) / static_cast<float>(maxSetScroll);
+        dl->AddRectFilled(ImVec2(x0 + bw - 6.0f * dpi, bySb), ImVec2(x0 + bw - 3.0f * dpi, bySb + bhSb), col32(p.border));
+    }
+    ry = listBottom + lh * 0.3f;
     dl->AddText(ImVec2(labelX, ry), col32(p.textDim), tr(Str::SetControls));
     ry += lh * 1.3f;
     for (Str st : {Str::SetCtl1, Str::SetCtl2, Str::SetCtl3, Str::SetCtl4, Str::SetCtl6, Str::SetCtl5}) {
@@ -390,9 +572,9 @@ void PlayerScreen::drawDialog(const PlayerView& view, PlayerActions& actions, fl
     ++dlg_.age;
 
     const bool report = dlg_.kind == DlgKind::Report;
-    const float bw = std::min(W - 8.0f * dpi, lh * (report ? 56.0f : 40.0f));
-    const float pad = 12.0f * dpi;
-    const float textW = bw - 2.0f * pad;
+    const bool isMenu = dlg_.kind == DlgKind::EntryMenu || dlg_.kind == DlgKind::FolderMenu ||
+                        dlg_.kind == DlgKind::FolderTrackMenu || dlg_.kind == DlgKind::SelectPlaylist;
+    const float pad = isMenu ? 6.0f * dpi : 12.0f * dpi;
 
     // Zawartosc: tytul, tekst (zawijany), pozycje/pole tekstowe, przyciski.
     std::string title, body;
@@ -409,6 +591,25 @@ void PlayerScreen::drawDialog(const PlayerView& view, PlayerActions& actions, fl
         buttons = {tr(Str::DlgNo), tr(Str::DlgYes)};
         break;
     }
+    case DlgKind::ClearList: {
+        title = tr(Str::PlClear);
+        const bool ok = view.playlists && view.playlists->playlistCount() > 0;
+        const std::string nm = ok ? sanitizeForDisplay(view.playlists->playlist(view.playlists->activeIndex()).name) : "?";
+        body = fmt1(tr(Str::DlgClearList), nm.c_str());
+        buttons = {tr(Str::DlgNo), tr(Str::DlgYes)};
+        break;
+    }
+    case DlgKind::SelectPlaylist:
+        title = tr(Str::DlgSelectList);
+        if (view.playlists) {
+            for (std::size_t i = 0; i < view.playlists->playlistCount(); ++i) {
+                const auto& l = view.playlists->playlist(i);
+                char pb[256];
+                std::snprintf(pb, sizeof pb, "%zu. %s (%zu)", i + 1, sanitizeForDisplay(l.name).c_str(), l.entries.size());
+                items.emplace_back(pb);
+            }
+        }
+        break;
     case DlgKind::DeleteEntry: {
         title = tr(Str::PlDelete);
         std::string t = "?";
@@ -429,7 +630,19 @@ void PlayerScreen::drawDialog(const PlayerView& view, PlayerActions& actions, fl
         break;
     case DlgKind::EntryMenu:
         title = tr(Str::PanelPlaylist);
-        items = {tr(Str::MenuPlay), tr(Str::MenuRemove), tr(Str::MenuMoveUp), tr(Str::MenuMoveDown), tr(Str::MenuDownload), tr(Str::MenuCancel)};
+        items = {tr(Str::MenuPlay), tr(Str::MenuRemove), tr(Str::MenuMoveUp), tr(Str::MenuMoveDown)};
+        if (entryIsCloud(view, dlg_.index)) items.emplace_back(tr(Str::MenuDownload));
+        items.emplace_back(tr(Str::MenuCancel));
+        break;
+    case DlgKind::FolderMenu:
+        title = tr(Str::FoldersTitle);
+        items = {tr(Str::MenuOpenFolder), tr(Str::MenuAddFolderToActivePl), tr(Str::MenuAddFolderAsNewPl), tr(Str::MenuCancel)};
+        break;
+    case DlgKind::FolderTrackMenu:
+        title = tr(Str::FolderTracksTitle);
+        items = {tr(Str::MenuPlay), tr(Str::MenuAddToActivePl)};
+        if (ctxExplicitSubtrack_) items.emplace_back(tr(Str::MenuAddAllFromFile));
+        items.emplace_back(tr(Str::MenuCancel));
         break;
     case DlgKind::Report:
         title = tr(Str::DlgInfo);
@@ -444,6 +657,14 @@ void PlayerScreen::drawDialog(const PlayerView& view, PlayerActions& actions, fl
     case DlgKind::None: return;
     }
 
+    float bw = std::min(W - 8.0f * dpi, lh * (report ? 56.0f : 40.0f));
+    if (isMenu) {
+        float maxW = ImGui::CalcTextSize(title.c_str()).x;
+        for (const std::string& it : items) maxW = std::max(maxW, ImGui::CalcTextSize(it.c_str()).x);
+        bw = std::clamp(maxW + 28.0f * dpi, lh * 14.0f, std::min(W - 8.0f * dpi, lh * 32.0f));
+    }
+    const float textW = bw - 2.0f * pad;
+
     const bool textMode = dlg_.kind == DlgKind::NewList || dlg_.kind == DlgKind::RenameList ||
                           dlg_.kind == DlgKind::SetFoldersRoot;
     const float bodyH = body.empty() ? 0.0f
@@ -453,8 +674,24 @@ void PlayerScreen::drawDialog(const PlayerView& view, PlayerActions& actions, fl
     if (report) contentH = bodyH + lh * 1.3f * static_cast<float>(items.size());
     const float btnH = lh + 6.0f * dpi;
     const float bar = lh + 4.0f * dpi;
-    const float bh = bar + pad + contentH + (buttons.empty() ? 0.0f : btnH + pad) + pad * 0.5f;
-    const float x0 = (W - bw) * 0.5f, y0 = std::max(4.0f * dpi, (H - bh) * 0.5f);
+    const float bh = std::min(H - 8.0f * dpi, bar + pad + contentH + (buttons.empty() ? 0.0f : btnH + pad) + pad * 0.5f);
+    float x0 = (W - bw) * 0.5f;
+    float y0 = std::max(4.0f * dpi, (H - bh) * 0.5f);
+    if (isMenu && dlg_.anchor) {
+        x0 = std::clamp(dlg_.anchor->x, 4.0f * dpi, std::max(4.0f * dpi, W - bw - 4.0f * dpi));
+        y0 = std::clamp(dlg_.anchor->y, 4.0f * dpi, std::max(4.0f * dpi, H - bh - 4.0f * dpi));
+    }
+    // Klikniecie poza menu kontekstowym (lewy lub prawy przycisk) natychmiast je zamyka.
+    if (isMenu && clickOk &&
+        (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) &&
+        !ImGui::IsMouseHoveringRect(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh))) {
+        closeDialog();
+        return;
+    }
+    // Delikatny cien pod menu kontekstowym dla czytelnosci.
+    if (isMenu && dlg_.anchor)
+        dl->AddRectFilled(ImVec2(x0 + 3.0f * dpi, y0 + 3.0f * dpi), ImVec2(x0 + bw + 3.0f * dpi, y0 + bh + 3.0f * dpi),
+                          IM_COL32(0, 0, 0, 120));
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), col32(p.dialog));
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bar), col32(p.focusHeader));
     dl->AddText(ImVec2(x0 + 6.0f * dpi, y0 + 2.0f * dpi), col32(p.text), title.c_str());
@@ -484,7 +721,8 @@ void PlayerScreen::drawDialog(const PlayerView& view, PlayerActions& actions, fl
         clippedText(dl, cx, cx + textW, cy - lh * 0.3f, col32(p.textDim), "Enter / A  OK    Esc / B");
     }
 
-    if (dlg_.kind == DlgKind::EntryMenu) {
+    if (dlg_.kind == DlgKind::EntryMenu || dlg_.kind == DlgKind::SelectPlaylist ||
+        dlg_.kind == DlgKind::FolderMenu || dlg_.kind == DlgKind::FolderTrackMenu) {
         for (std::size_t i = 0; i < items.size(); ++i) {
             const ImVec2 a(x0 + 4.0f * dpi, cy), b(x0 + bw - 4.0f * dpi, cy + itemH);
             const bool hover = ImGui::IsMouseHoveringRect(a, b);

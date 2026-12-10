@@ -533,4 +533,39 @@ TEST_SUITE("app/m3u_and_corruption")
         }
         CHECK(readAll(td.path / L"settings.json") == garbage);
     }
+
+    TEST_CASE("playFolderTrack gra bez nadpisywania aktywnej playlisty, Next/Prev idzie po katalogu, clearPlaylist czysci liste")
+    {
+        AppController c(nullOpts(false));
+        REQUIRE(c.start());
+        c.submitPaths({kA});
+        REQUIRE(pumpUntil(c, [&] { return countOf(c) == 1; }));
+
+        // Odtwarzanie bezposrednio z katalogu: aktywna playlista (1 wpis: kA) pozostaje nietknieta.
+        c.playFolderTrack({ui::FolderTrackRef{kB, 0, false}, ui::FolderTrackRef{kC, 0, false}}, 0);
+        REQUIRE(pumpUntil(c, [&] { return c.view().hasTrack() && c.view().track->path.filename() == kB.filename(); }));
+        CHECK(c.view().playbackSource == ui::PlaybackSource::FolderView);
+        CHECK(countOf(c) == 1);
+        CHECK(c.playlists().playlist(c.playlists().activeIndex()).entries[0].path.filename() == kA.filename());
+
+        // Next przechodzi do kolejnego utworu w katalogu (kC), nie w playliscie.
+        c.playNext();
+        REQUIRE(pumpUntil(c, [&] { return c.view().hasTrack() && c.view().track->path.filename() == kC.filename(); }));
+        CHECK(c.view().playbackSource == ui::PlaybackSource::FolderView);
+
+        // Dodanie pojedynczej podsciezki (explicitSubtrack=true): dodaje dokladnie 1 wpis z zadanym subtrack (bez rozwijania).
+        c.addSingleTrackToPlaylist(kB, 2, true);
+        CHECK(countOf(c) == 2);
+        CHECK(c.playlists().playlist(c.playlists().activeIndex()).entries[1].subtrack == 2);
+        CHECK_FALSE(c.playlists().playlist(c.playlists().activeIndex()).entries[1].expandable);
+
+        // Powrot do odtwarzania z playlisty przelacza zrodlo na Playlist.
+        c.playEntry(0);
+        REQUIRE(pumpUntil(c, [&] { return c.view().hasTrack() && c.view().track->path.filename() == kA.filename(); }));
+        CHECK(c.view().playbackSource == ui::PlaybackSource::Playlist);
+
+        // clearPlaylist oproznia aktywna playliste.
+        c.clearPlaylist();
+        CHECK(countOf(c) == 0);
+    }
 }

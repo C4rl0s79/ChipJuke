@@ -113,4 +113,64 @@ TEST_CASE("settings: ui.layout serializuje sie jako classic / compact")
     REQUIRE(bad.ok());
     CHECK(bad.value().ui.layout == UiLayout::Classic);
     CHECK_FALSE(warns.empty());
+
+    // PianoRoll + RainbowEq serializacja round-trip.
+    Settings pr;
+    pr.ui.layout = UiLayout::PianoRoll;
+    pr.ui.masterScopeView = MasterScopeView::RainbowEq;
+    const std::string prJson = toJson(pr);
+    CHECK(prJson.find("\"layout\": \"pianoroll\"") != std::string::npos);
+    CHECK(prJson.find("\"masterScopeView\": \"rainbow_eq\"") != std::string::npos);
+    warns.clear();
+    auto prParsed = fromJson(prJson, &warns);
+    REQUIRE(prParsed.ok());
+    CHECK(prParsed.value().ui.layout == UiLayout::PianoRoll);
+    CHECK(prParsed.value().ui.masterScopeView == MasterScopeView::RainbowEq);
+    CHECK(warns.empty());
+}
+
+TEST_CASE("ui layout: PianoRoll geometria i automatyczny podzial na 2 polowy dla wielu kanalow")
+{
+    using namespace vgmplay::ui;
+    const float lh = 16.0f;
+    const float gap = 5.0f;
+    const float statusH = lh * 1.5f;
+    const CompactWindowGeometry g = computePianoRollGeometry(1280.0f, 720.0f, lh, gap, statusH, 0.0f);
+
+    // Gorny pas: Transport + Playlista obok siebie.
+    CHECK(g.transport.y == doctest::Approx(g.playlist.y));
+    CHECK(g.transport.x + g.transport.w + gap == doctest::Approx(g.playlist.x));
+    // Srodkowy Piano Roll i dolny EQ na cala szerokosc okna, bez nakladania.
+    CHECK(g.tracker.w == doctest::Approx(1280.0f - 2.0f * gap));
+    CHECK(g.scope.w == doctest::Approx(1280.0f - 2.0f * gap));
+    CHECK(g.scope.y >= g.tracker.y + g.tracker.h + gap - 0.5f);
+    CHECK(g.status.y >= g.scope.y + g.scope.h + gap - 0.5f);
+
+    // 5 kanalow (NES) -> 1 pelna kolumna, brak przewijania.
+    const PianoRollGrid nes = computePianoRollGrid(5, g.tracker.w, g.tracker.h, 1.0f);
+    CHECK(nes.columns == 1);
+    CHECK(nes.leftCount == 5);
+    CHECK(nes.rightCount == 0);
+    CHECK_FALSE(nes.scrollable);
+
+    // 16 kanalow (OPNA / wielosciezkowy) -> automatyczny podzial okna na 2 polowy (8 + 8).
+    const PianoRollGrid opna = computePianoRollGrid(16, g.tracker.w, g.tracker.h, 1.0f);
+    CHECK(opna.columns == 2);
+    CHECK(opna.leftCount == 8);
+    CHECK(opna.rightCount == 8);
+    CHECK(opna.colW * 2.0f + opna.colGap == doctest::Approx(g.tracker.w));
+
+    // 15 kanalow -> 8 w lewej polowie, 7 w prawej.
+    const PianoRollGrid odd = computePianoRollGrid(15, g.tracker.w, g.tracker.h, 1.0f);
+    CHECK(odd.columns == 2);
+    CHECK(odd.leftCount == 8);
+    CHECK(odd.rightCount == 7);
+
+    // 32 kanaly (duzy modul/PSF) -> podzial na 2 polowy + przewijanie pionowe, czytelna minimalna wysokosc.
+    const PianoRollGrid big = computePianoRollGrid(32, g.tracker.w, g.tracker.h, 1.0f);
+    CHECK(big.columns == 2);
+    CHECK(big.leftCount == 16);
+    CHECK(big.rightCount == 16);
+    CHECK(big.scrollable);
+    CHECK(big.laneH >= 34.0f);
 }
