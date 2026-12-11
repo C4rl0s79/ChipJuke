@@ -185,17 +185,17 @@ if(WIN32)
     vgmplay_libvgm_opt(UTIL_CHARSET_CONV ON)
     vgmplay_libvgm_opt(UTIL_CHARCNV_ICONV OFF)
     vgmplay_libvgm_opt(UTIL_CHARCNV_WINAPI ON)
+    # Pod MSVC libvgm domyslnie wskazuje WLASNE, dolaczone libiconv.lib przez Iconv_*.
+    set(Iconv_INCLUDE_DIR "" CACHE PATH "zerowane przez vgmplay (bez iconv)" FORCE)
+    set(Iconv_LIBRARY "" CACHE FILEPATH "zerowane przez vgmplay (bez iconv)" FORCE)
 else()
-    vgmplay_libvgm_opt(UTIL_CHARSET_CONV OFF)
-    vgmplay_libvgm_opt(UTIL_CHARCNV_ICONV OFF)
+    vgmplay_libvgm_opt(UTIL_CHARSET_CONV ON)
+    vgmplay_libvgm_opt(UTIL_CHARCNV_ICONV ON)
     vgmplay_libvgm_opt(UTIL_CHARCNV_WINAPI OFF)
 endif()
 # Pod MSVC libvgm domyslnie wskazuje WLASNE, dolaczone zlib.lib (32-bit, zlib 1.2.11)
-# i libiconv.lib przez ZLIB_ROOT / Iconv_*. Zerujemy je w cache, zeby find_package(ZLIB)
-# uzylo zlib z vcpkg (ich set(... CACHE ...) nie nadpisze juz istniejacych wartosci).
+# przez ZLIB_ROOT. Zerujemy je w cache, zeby find_package(ZLIB) uzylo zlib z vcpkg.
 set(ZLIB_ROOT "" CACHE PATH "zerowane przez vgmplay (uzywamy zlib z vcpkg)" FORCE)
-set(Iconv_INCLUDE_DIR "" CACHE PATH "zerowane przez vgmplay (bez iconv)" FORCE)
-set(Iconv_LIBRARY "" CACHE FILEPATH "zerowane przez vgmplay (bez iconv)" FORCE)
 
 # -- Rdzenie emulacji (emu) --
 # Zamiast SNDEMU__ALL=ON wlaczamy urzadzenia pojedynczo, zeby pominac rdzenie
