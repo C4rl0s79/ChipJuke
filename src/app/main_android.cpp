@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -176,8 +177,16 @@ int main(int /*argc*/, char* /*argv*/[])
     vgmplay::ui::installFont(io, fontBytes.empty() ? nullptr : fontBytes.data(),
                              static_cast<int>(fontBytes.size()));
 
-    float dpiScale = SDL_GetWindowDisplayScale(window);
-    if (!(dpiScale > 0.5f)) dpiScale = 1.0f;
+    auto computeTouchScale = [](SDL_Window* win) -> float {
+        float sc = SDL_GetWindowDisplayScale(win);
+        int winW = 0, winH = 0;
+        SDL_GetWindowSize(win, &winW, &winH);
+        const float shortSide = static_cast<float>(std::min(winW, winH));
+        const float autoSc = (shortSide > 100.0f) ? (shortSide / 460.0f) : 1.5f;
+        return std::clamp(std::max(sc, autoSc), 1.5f, 3.8f);
+    };
+
+    float dpiScale = computeTouchScale(window);
     vgmplay::ui::applyTheme(dpiScale);
 
     ImGui_ImplSDL3_InitForOpenGL(window, glCtx);
@@ -217,8 +226,15 @@ int main(int /*argc*/, char* /*argv*/[])
         else if (req == DR::SelectFoldersRoot) screen.openBrowser(BM::SelectFoldersRoot, controller->view());
     });
 
+    const bool firstRun = !std::filesystem::exists(opts.settingsFile, ec);
     if (!controller->start()) {
         SDL_Log("ChipJuke: AppController::start failed");
+    }
+    if (firstRun) {
+        vgmplay::settings::Settings s = controller->settings();
+        s.ui.layout = vgmplay::settings::UiLayout::PianoRoll;
+        s.ui.masterScopeView = vgmplay::settings::MasterScopeView::RainbowEq;
+        controller->applySettings(s);
     }
 
     const int stripChoice = static_cast<int>(controller->settings().ui.scopeBar);
@@ -233,7 +249,74 @@ int main(int /*argc*/, char* /*argv*/[])
     int fpsFrames = 0;
     float fps = 0.0f;
 
+    // Stan gestu przewijania palcem (pionowy drag -> MouseWheel w ImGui).
+    SDL_FingerID activeFinger = 0;
+    float touchStartX = 0.0f, touchStartY = 0.0f, touchLastY = 0.0f;
+    bool touchScrollActive = false;
+
     auto handle = [&](SDL_Event& e) {
+        // Systemowy przycisk Wstecz (Android Back): zamyka modale lub otwiera Menu.
+        if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) &&
+            e.key.scancode == SDL_SCANCODE_AC_BACK) {
+            if (e.type == SDL_EVENT_KEY_DOWN && !screen.modalOpen()) {
+                screen.openSettings();
+                settle = 12;
+                return;
+            }
+            e.key.scancode = SDL_SCANCODE_ESCAPE;
+            e.key.key = SDLK_ESCAPE;
+        }
+
+        // Gest przewijania palcem w pionie -> MouseWheel (z tlumieniem przypadkowego klikniecia).
+        if (e.type == SDL_EVENT_FINGER_DOWN) {
+            if (activeFinger == 0) {
+                int winW = 1, winH = 1;
+                SDL_GetWindowSize(window, &winW, &winH);
+                activeFinger = e.tfinger.fingerID;
+                touchStartX = e.tfinger.x * static_cast<float>(winW);
+                touchStartY = e.tfinger.y * static_cast<float>(winH);
+                touchLastY = touchStartY;
+                touchScrollActive = false;
+            }
+        } else if (e.type == SDL_EVENT_FINGER_MOTION && e.tfinger.fingerID == activeFinger) {
+            int winW = 1, winH = 1;
+            SDL_GetWindowSize(window, &winW, &winH);
+            const float px = e.tfinger.x * static_cast<float>(winW);
+            const float py = e.tfinger.y * static_cast<float>(winH);
+            const float dx = px - touchStartX;
+            const float dyTotal = py - touchStartY;
+            if (!touchScrollActive && std::abs(dyTotal) > 14.0f * dpiScale &&
+                std::abs(dyTotal) > std::abs(dx) * 1.2f) {
+                touchScrollActive = true;
+                ImGui::GetIO().AddMouseButtonEvent(0, false);
+            }
+            if (touchScrollActive) {
+                const float dy = py - touchLastY;
+                ImGuiIO& curIo = ImGui::GetIO();
+                curIo.AddMousePosEvent(px, py);
+                curIo.AddMouseWheelEvent(0.0f, dy / (26.0f * dpiScale));
+                touchLastY = py;
+                settle = 12;
+                return;
+            }
+            touchLastY = py;
+        } else if ((e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) &&
+                   e.tfinger.fingerID == activeFinger) {
+            const bool wasScrolling = touchScrollActive;
+            activeFinger = 0;
+            touchScrollActive = false;
+            if (wasScrolling) {
+                settle = 12;
+                return;
+            }
+        } else if (touchScrollActive &&
+                   (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+                    e.type == SDL_EVENT_MOUSE_MOTION) &&
+                   ((e.type == SDL_EVENT_MOUSE_MOTION && e.motion.which == SDL_TOUCH_MOUSEID) ||
+                    (e.type != SDL_EVENT_MOUSE_MOTION && e.button.which == SDL_TOUCH_MOUSEID))) {
+            return;
+        }
+
         ImGui_ImplSDL3_ProcessEvent(&e);
         const bool typing = e.type == SDL_EVENT_KEY_DOWN && ImGui::GetIO().WantTextInput;
         if (!typing) nav.handleEvent(e, SDL_GetTicks());
@@ -253,9 +336,14 @@ int main(int /*argc*/, char* /*argv*/[])
         case SDL_EVENT_WINDOW_SHOWN:
             background = false;
             break;
-        case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED: {
-            float sc = SDL_GetWindowDisplayScale(window);
-            if (sc > 0.5f) vgmplay::ui::applyTheme(sc);
+        case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+        case SDL_EVENT_WINDOW_RESIZED:
+        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: {
+            const float sc = computeTouchScale(window);
+            if (std::abs(sc - dpiScale) > 0.05f) {
+                dpiScale = sc;
+                vgmplay::ui::applyTheme(dpiScale);
+            }
             break;
         }
         default:

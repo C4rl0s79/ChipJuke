@@ -45,7 +45,7 @@ public:
     bool wantsAnimation(const PlayerView& view) const;
 
     // --- Playlista / okna (E2); akcesory glownie dla testow ---
-    enum class DlgKind { None, NewList, RenameList, DeleteList, ClearList, SelectPlaylist, DeleteEntry, EntryMenu, FolderMenu, FolderTrackMenu, Report, NetworkConfirm, SetFoldersRoot };
+    enum class DlgKind { None, NewList, RenameList, DeleteList, ClearList, SelectPlaylist, DeleteEntry, EntryMenu, FolderMenu, FolderTrackMenu, Report, NetworkConfirm, SetFoldersRoot, ZipInstall };
     DlgKind dialog() const { return dlg_.kind; }
     bool settingsOpen() const { return settingsOpen_; }
     void openSettings() { settingsOpen_ = true; setSel_ = 0; needDeviceRefresh_ = true; }
@@ -262,7 +262,7 @@ private:
     std::vector<int> columnMap_;               // kanal globalny -> kolumna wzorca (-1 = n/a)
     std::vector<ImVec2> wavePts_;
 
-    enum class QuickItemKind : std::uint8_t { Drive, Folder, M3u, Mo3 };
+    enum class QuickItemKind : std::uint8_t { Drive, Folder, M3u, Mo3, Zip };
     struct QuickFolderItem {
         std::string label;
         std::filesystem::path path;
@@ -297,6 +297,8 @@ private:
     bool plFilterOpen_ = false;
     bool plFilterFocus_ = false;
     char plFilterBuf_[128] = {};
+    std::uint64_t lastZipSerial_ = 0;
+    std::uint64_t lastZipInstalledSerial_ = 0;
 };
 
 } // namespace vgmplay::ui

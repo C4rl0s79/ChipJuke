@@ -290,6 +290,15 @@ enum class Str {
     LayoutShortClassic,
     LayoutShortCompact,
     LayoutShortPianoRoll,
+    BtnMenu,
+    ZipExtracting,
+    ZipNoMusic,
+    ZipError,
+    DlgZipInstallTitle,
+    DlgZipInstallBody,
+    DlgZipInstallBtn,
+    ZipInstalled,
+    FoldersTipZip,
     Count
 };
 

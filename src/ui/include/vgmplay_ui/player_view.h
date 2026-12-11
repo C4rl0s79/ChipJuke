@@ -49,6 +49,17 @@ struct ScanStatus {
     std::uint64_t files = 0, dirs = 0;
 };
 
+struct ZipStatus {
+    bool extracting = false;
+    std::string archiveName;            // nazwa pliku .zip (UTF-8)
+    bool readyToInstall = false;        // czeka na decyzje uzytkownika (Zainstaluj / Anuluj)
+    std::size_t musicFiles = 0;
+    std::filesystem::path targetDir;    // docelowy katalog w bibliotece
+    std::uint64_t serial = 0;           // rosnie przy kazdym gotowym archiwum
+    std::uint64_t installedSerial = 0;  // rosnie po udanej instalacji (odswiezenie panelu folderow)
+    std::filesystem::path installedDir;
+};
+
 // Urzadzenie odtwarzania (E3): id jak audio_out::DeviceEntry::id.
 struct AudioDeviceItem {
     std::string id;
@@ -101,6 +112,7 @@ struct PlayerView {
     playlist::RepeatMode repeat = playlist::RepeatMode::Off;
     bool playlistsLoading = false;       // playlists.json jeszcze sie wczytuje (worker)
     ScanStatus scan;
+    ZipStatus zip;
     bool allowNetworkPaths = false;      // sciezki UNC: EFEKTYWNIE (ustawienie || --allow-network-paths)
     bool networkForcedByFlag = false;    // [E3] --allow-network-paths wlaczone z wiersza polecen
     std::vector<AudioDeviceItem> audioDevices;   // [E3] lista z ostatniego refreshAudioDevices()
@@ -184,6 +196,9 @@ public:
     virtual void loadFileToPlaylist(const std::filesystem::path&) {}           // .mo3 -> osobna playlista o nazwie pliku
     virtual void importM3uFile(const std::filesystem::path&) {}      // import M3U do aktywnej playlisty
     virtual void exportM3uFile(const std::filesystem::path&) {}      // zapis aktywnej playlisty (plik nie istnieje)
+    virtual void inspectZipArchive(const std::filesystem::path&) {}  // rozpakowuje .zip w tle i pyta o instalacje
+    virtual void confirmZipInstall() {}
+    virtual void cancelZipInstall() {}
 };
 
 } // namespace vgmplay::ui

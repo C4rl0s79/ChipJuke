@@ -94,6 +94,11 @@ bool isMo3Ext(const std::filesystem::path& p)
     return lowerAscii(pathToUtf8Str(p.extension())) == ".mo3";
 }
 
+bool isZipExt(const std::filesystem::path& p)
+{
+    return lowerAscii(pathToUtf8Str(p.extension())) == ".zip";
+}
+
 struct DirProbe {
     bool hasSubdirs = false;
     bool hasMusic = false;
@@ -191,12 +196,21 @@ void PlayerScreen::loadQuickFolders(const std::filesystem::path& dir, const Play
             } else if (isMo3Ext(p)) {
                 const std::string nm = sanitizeForDisplay(pathToUtf8Str(p.stem()));
                 if (!nm.empty()) quickItems_.push_back({nm, p, QuickItemKind::Mo3, false, true});
+            } else if (isZipExt(p)) {
+                const std::string nm = sanitizeForDisplay(pathToUtf8Str(p.filename()));
+                if (!nm.empty()) quickItems_.push_back({nm, p, QuickItemKind::Zip, false, true});
             }
         }
     }
     std::sort(quickItems_.begin(), quickItems_.end(), [](const QuickFolderItem& a, const QuickFolderItem& b) {
-        const int ka = a.kind == QuickItemKind::Folder ? 0 : (a.kind == QuickItemKind::M3u ? 1 : 2);
-        const int kb = b.kind == QuickItemKind::Folder ? 0 : (b.kind == QuickItemKind::M3u ? 1 : 2);
+        auto rank = [](QuickItemKind k) {
+            return k == QuickItemKind::Folder ? 0
+                 : k == QuickItemKind::M3u    ? 1
+                 : k == QuickItemKind::Mo3    ? 2
+                 : k == QuickItemKind::Zip    ? 3 : 4;
+        };
+        const int ka = rank(a.kind);
+        const int kb = rank(b.kind);
         if (ka != kb) return ka < kb;
         return lowerAscii(a.label) < lowerAscii(b.label);
     });
@@ -329,6 +343,7 @@ void PlayerScreen::drawQuickFolders(NavInput& nav, const PlayerView& view, Playe
         if (isDrive) line = "[" + item.label + "]";
         else if (item.kind == QuickItemKind::M3u) line = "[M3U] " + item.label;
         else if (item.kind == QuickItemKind::Mo3) line = "[MO3] " + item.label;
+        else if (item.kind == QuickItemKind::Zip) line = "[ZIP] " + item.label;
         else line = opensDir ? (item.label + "/") : item.label;
         clippedText(dl, rowA.x + 2.0f * dpi, nameRight - 2.0f * dpi, ry + dpi,
                     col32((hovRow || isSelectedFolder) ? p.accent : p.text), line.c_str());
@@ -351,11 +366,15 @@ void PlayerScreen::drawQuickFolders(NavInput& nav, const PlayerView& view, Playe
                 }
             }
         } else if (hovRow) {
-            const Str tip = isGroupFile ? Str::FoldersTipM3u : (opensDir ? Str::FoldersTipOpen : Str::FolderTracksTitle);
+            const Str tip = item.kind == QuickItemKind::Zip ? Str::FoldersTipZip
+                          : isGroupFile ? Str::FoldersTipM3u
+                          : (opensDir ? Str::FoldersTipOpen : Str::FolderTracksTitle);
             ImGui::SetTooltip("%s", tr(tip));
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                 nav.setFocus(Panel::Playlist);
-                if (opensDir) {
+                if (item.kind == QuickItemKind::Zip) {
+                    actions.inspectZipArchive(item.path);
+                } else if (opensDir) {
                     navigateTo = item.path;
                 } else if (item.kind == QuickItemKind::M3u) {
                     actions.loadM3uToPlaylist(item.path);
@@ -628,11 +647,13 @@ void PlayerScreen::drawFolderTracks(NavInput& nav, const PlayerView& view, Playe
         dl->AddRectFilled(ImVec2(x + w - 4.0f * dpi, by), ImVec2(x + w - 2.0f * dpi, by + bh), col32(p.border));
     }
 
+    const bool isTouch = (io.ConfigFlags & ImGuiConfigFlags_IsTouchScreen) != 0;
     if (hoverOrigIdx >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         nav.setFocus(Panel::Playlist);
         folderTrackSel_ = hoverOrigIdx;
+        if (isTouch) actions.playFolderTrack(folderDisplayTracks_, static_cast<std::size_t>(hoverOrigIdx));
     }
-    if (hoverOrigIdx >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    if (!isTouch && hoverOrigIdx >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         actions.playFolderTrack(folderDisplayTracks_, static_cast<std::size_t>(hoverOrigIdx));
     }
     if (hoverOrigIdx >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
@@ -1240,15 +1261,21 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
         dl->AddRectFilled(ImVec2(wp.x + w - 4.0f * dpi, by), ImVec2(wp.x + w - 2.0f * dpi, by + bh), col32(p.border));
     }
 
-    // ---- mysz: wybor, dwuklik = odtworz, prawy = menu, przeciaganie = przenies ----
+    // ---- mysz: wybor, dwuklik = odtworz, prawy = menu, przeciaganie = przenies; dotyk: pojedynczy tap = odtworz ----
+    const bool isTouch = (io.ConfigFlags & ImGuiConfigFlags_IsTouchScreen) != 0;
     if (hoverRow >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         nav.setFocus(Panel::Playlist);
         plSel_ = hoverRow;
-        dragFrom_ = hoverRow;
-        dragging_ = false;
-        dragStart_ = io.MousePos;
+        if (isTouch) {
+            actions.playEntry(static_cast<std::size_t>(hoverRow));
+            dragFrom_ = -1;
+        } else {
+            dragFrom_ = hoverRow;
+            dragging_ = false;
+            dragStart_ = io.MousePos;
+        }
     }
-    if (hoverRow >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    if (!isTouch && hoverRow >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         actions.playEntry(static_cast<std::size_t>(hoverRow));
         dragFrom_ = -1;
     }

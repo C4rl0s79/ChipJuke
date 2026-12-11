@@ -543,14 +543,26 @@ void AppController::queueMetaFor(const std::vector<playlist::Entry>& entries)
 void AppController::addPathsNow(const std::vector<fs::path>& paths)
 {
     if (model_.playlistCount() == 0) return;
+    std::vector<fs::path> nonZip;
+    nonZip.reserve(paths.size());
+    bool zipStarted = false;
+    for (const fs::path& p : paths) {
+        if (!zipStarted && loader::isZipExtension(p)) {
+            zipStarted = true;
+            inspectZipArchive(p);
+        } else if (!loader::isZipExtension(p)) {
+            nonZip.push_back(p);
+        }
+    }
+    if (nonZip.empty()) return;
     // Rozpoznanie plik/katalog robi IoWorker (dysk poza watkiem UI); wynik wraca przez handleIo() -> addClassifiedNow().
     if (io_) {
-        io_->classifyPaths(paths, model_.playlist(model_.activeIndex()).name);   // cel zapamietany teraz, nie po rozpoznaniu
+        io_->classifyPaths(nonZip, model_.playlist(model_.activeIndex()).name);   // cel zapamietany teraz, nie po rozpoznaniu
         return;
     }
     std::vector<ClassifiedPath> flat;   // bez workera: tylko po rozszerzeniu (bez dotykania dysku)
-    flat.reserve(paths.size());
-    for (const fs::path& p : paths) flat.push_back(ClassifiedPath{p, false});
+    flat.reserve(nonZip.size());
+    for (const fs::path& p : nonZip) flat.push_back(ClassifiedPath{p, false});
     addClassifiedNow(flat);
 }
 
@@ -1300,6 +1312,172 @@ void AppController::requestExportM3u()
 void AppController::cancelScan()
 {
     for (ScanEntry& s : scans_) s.job->cancel();
+}
+
+void AppController::inspectZipArchive(const fs::path& zipPath)
+{
+    if (zipPath.empty()) return;
+    // Anuluj ewentualne poprzednie zadanie rozpakowywania i posprzataj poprzedni katalog tymczasowy.
+    zipCancel_.store(true, std::memory_order_relaxed);
+    if (zipThread_.joinable()) zipThread_.join();
+    loader::cleanupStagingDir(pendingZipStaging_);
+    pendingZipStaging_.clear();
+    pendingZipTarget_.clear();
+    pendingZipCollectionRoot_.clear();
+    pendingZipArchiveName_.clear();
+    pendingZipMusicFiles_ = 0;
+
+    fs::path collectionRoot;
+    if (!settings_.library.quickFoldersRoot.empty()) {
+        const std::string& qr = settings_.library.quickFoldersRoot;
+        collectionRoot = fs::path(std::u8string(qr.begin(), qr.end()));
+    } else {
+#if defined(__ANDROID__)
+        std::error_code ec;
+        if (fs::is_directory("/storage/emulated/0/Music", ec) || fs::is_directory("/storage/emulated/0", ec)) {
+            collectionRoot = fs::path("/storage/emulated/0/Music/ChipJuke");
+        } else if (!options_.romDir.empty()) {
+            collectionRoot = options_.romDir / "collection";
+        } else {
+            collectionRoot = zipPath.parent_path();
+        }
+#else
+        collectionRoot = zipPath.parent_path();
+#endif
+    }
+
+    const std::string folderName = loader::sanitizeArchiveFolderName(zipPath);
+    const fs::path targetDir = collectionRoot / fs::path(std::u8string(folderName.begin(), folderName.end()));
+    const std::uint64_t jobId = ++zipJobId_;
+
+    fs::path stagingBase = collectionRoot;
+    {
+        std::error_code ec;
+        fs::create_directories(stagingBase, ec);
+        if (ec && !options_.romDir.empty()) stagingBase = options_.romDir;
+    }
+    const fs::path stagingDir = stagingBase / (".chipjuke_unzip_" + std::to_string(jobId));
+
+    const std::string archiveName = u8(zipPath.filename());
+    view_.zip.extracting = true;
+    view_.zip.archiveName = archiveName;
+    view_.zip.readyToInstall = false;
+    view_.zip.musicFiles = 0;
+    view_.zip.targetDir = targetDir;
+
+    zipCancel_.store(false, std::memory_order_relaxed);
+    {
+        std::lock_guard lock(zipMutex_);
+        zipDone_.reset();
+    }
+
+    zipThread_ = std::thread([this, jobId, zipPath, stagingDir, collectionRoot, targetDir, archiveName] {
+        loader::ZipExtractResult r = loader::extractZipToStaging(zipPath, stagingDir, &zipCancel_);
+        {
+            std::lock_guard lock(zipMutex_);
+            zipDone_ = ZipJobDone{jobId, archiveName, collectionRoot, targetDir, std::move(r)};
+        }
+        if (wake_) wake_();
+    });
+}
+
+void AppController::processZip()
+{
+    std::optional<ZipJobDone> done;
+    {
+        std::lock_guard lock(zipMutex_);
+        if (zipDone_) {
+            done = std::move(zipDone_);
+            zipDone_.reset();
+        }
+    }
+    if (!done) return;
+    if (done->id != zipJobId_) {
+        loader::cleanupStagingDir(done->result.stagingDir);
+        return;
+    }
+    view_.zip.extracting = false;
+    if (done->result.cancelled) {
+        loader::cleanupStagingDir(done->result.stagingDir);
+        return;
+    }
+    if (!done->result.ok) {
+        loader::cleanupStagingDir(done->result.stagingDir);
+        postNotice(fmt(ui::tr(ui::Str::ZipError), done->archiveName.c_str(), done->result.error.c_str()), {}, true);
+        return;
+    }
+    if (done->result.musicFiles == 0) {
+        loader::cleanupStagingDir(done->result.stagingDir);
+        postNotice(fmt(ui::tr(ui::Str::ZipNoMusic), done->archiveName.c_str()), {}, false);
+        return;
+    }
+
+    pendingZipStaging_ = done->result.stagingDir;
+    pendingZipTarget_ = done->targetDir;
+    pendingZipCollectionRoot_ = done->collectionRoot;
+    pendingZipArchiveName_ = done->archiveName;
+    pendingZipMusicFiles_ = done->result.musicFiles;
+
+    view_.zip.readyToInstall = true;
+    view_.zip.archiveName = done->archiveName;
+    view_.zip.musicFiles = done->result.musicFiles;
+    view_.zip.targetDir = done->targetDir;
+    ++view_.zip.serial;
+}
+
+void AppController::confirmZipInstall()
+{
+    if (!view_.zip.readyToInstall || pendingZipStaging_.empty() || pendingZipTarget_.empty()) {
+        cancelZipInstall();
+        return;
+    }
+    std::string err;
+    const bool ok = loader::installStagedZip(pendingZipStaging_, pendingZipTarget_, err);
+    const fs::path installedDir = pendingZipTarget_;
+    const fs::path rootDir = pendingZipCollectionRoot_;
+    const std::size_t count = pendingZipMusicFiles_;
+    const std::string archName = pendingZipArchiveName_;
+
+    pendingZipStaging_.clear();
+    pendingZipTarget_.clear();
+    pendingZipCollectionRoot_.clear();
+    pendingZipArchiveName_.clear();
+    pendingZipMusicFiles_ = 0;
+
+    view_.zip.readyToInstall = false;
+    view_.zip.extracting = false;
+
+    if (!ok) {
+        postNotice(fmt(ui::tr(ui::Str::ZipError), archName.c_str(), err.c_str()), {}, true);
+        return;
+    }
+
+    if (settings_.library.quickFoldersRoot.empty() && !rootDir.empty()) {
+        settings_.library.quickFoldersRoot = u8(rootDir);
+        settings_.library.recentFolders =
+            ui::pushRecentFolder(settings_.library.recentFolders, settings_.library.quickFoldersRoot);
+        markSettingsDirty();
+    }
+
+    view_.zip.installedDir = installedDir;
+    ++view_.zip.installedSerial;
+    postNotice(fmt(ui::tr(ui::Str::ZipInstalled), u8(installedDir.filename()).c_str(),
+                   static_cast<unsigned>(count)),
+               {}, false);
+}
+
+void AppController::cancelZipInstall()
+{
+    zipCancel_.store(true, std::memory_order_relaxed);
+    if (zipThread_.joinable()) zipThread_.join();
+    loader::cleanupStagingDir(pendingZipStaging_);
+    pendingZipStaging_.clear();
+    pendingZipTarget_.clear();
+    pendingZipCollectionRoot_.clear();
+    pendingZipArchiveName_.clear();
+    pendingZipMusicFiles_ = 0;
+    view_.zip.extracting = false;
+    view_.zip.readyToInstall = false;
 }
 
 } // namespace vgmplay::app

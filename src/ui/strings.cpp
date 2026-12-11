@@ -298,6 +298,17 @@ constexpr Entry kTexts[] = {
     /*LayoutShortClassic*/ {"Classic", "Klasyczny"},
     /*LayoutShortCompact*/ {"Compact", "Kompakt"},
     /*LayoutShortPianoRoll*/ {"Piano Roll", "Piano Roll"},
+    /*BtnMenu*/ {"Menu", "Menu"},
+    /*ZipExtracting*/ {"Extracting archive: %s...", "Rozpakowywanie archiwum: %s..."},
+    /*ZipNoMusic*/ {"No supported music files found in archive: %s", "Nie znaleziono obsługiwanej muzyki w archiwum: %s"},
+    /*ZipError*/ {"Archive error (%s): %s", "Błąd archiwum (%s): %s"},
+    /*DlgZipInstallTitle*/ {"INSTALL ARCHIVE TO LIBRARY", "ZAINSTALUJ ARCHIWUM W BIBLIOTECE"},
+    /*DlgZipInstallBody*/ {"Archive: %s\nMusic tracks found: %u\nTarget folder:\n%s",
+                           "Archiwum: %s\nZnaleziono utworów: %u\nDocelowy katalog:\n%s"},
+    /*DlgZipInstallBtn*/ {"Install", "Zainstaluj"},
+    /*ZipInstalled*/ {"Installed to library: %s (%u tracks)", "Zainstalowano w bibliotece: %s (%u utworów)"},
+    /*FoldersTipZip*/ {"Click to unpack archive and install to library",
+                       "Kliknij, aby rozpakować archiwum i zainstalować do biblioteki"},
 };
 static_assert(sizeof(kTexts) / sizeof(kTexts[0]) == static_cast<std::size_t>(Str::Count),
               "tablica tekstow musi pokrywac cale enum Str");

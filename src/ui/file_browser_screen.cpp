@@ -196,15 +196,31 @@ void PlayerScreen::drawBrowser(NavInput& nav, const PlayerView& view, PlayerActi
     const float dpi = ImGui::GetStyle().FontScaleDpi;
     const float lh = ImGui::GetTextLineHeight();
     const ImGuiIO& io = ImGui::GetIO();
+    const bool isTouch = (io.ConfigFlags & ImGuiConfigFlags_IsTouchScreen) != 0;
 
-    const float bw = std::min(W - 8.0f * dpi, lh * 56.0f);
-    const float bh = std::min(H - 8.0f * dpi, lh * 36.0f);
+    const float bw = isTouch ? (W - 8.0f * dpi) : std::min(W - 8.0f * dpi, lh * 56.0f);
+    const float bh = isTouch ? (H - 8.0f * dpi) : std::min(H - 8.0f * dpi, lh * 36.0f);
     const float x0 = (W - bw) * 0.5f, y0 = (H - bh) * 0.5f;
     const float pad = 8.0f * dpi;
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), col32(p.dialog));
-    const float bar = lh + 4.0f * dpi;
+    const float bar = isTouch ? lh * 1.80f : (lh + 4.0f * dpi);
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bar), col32(p.focusHeader));
-    dl->AddText(ImVec2(x0 + 6.0f * dpi, y0 + 2.0f * dpi), col32(p.text), tr(titleOf(browser_.mode())));
+    dl->AddText(ImVec2(x0 + 8.0f * dpi, y0 + (bar - lh) * 0.5f), col32(p.text), tr(titleOf(browser_.mode())));
+    {
+        const char* closeLbl = tr(Str::BrwBtnClose);
+        const ImVec2 cs = ImGui::CalcTextSize(closeLbl);
+        const float cw = cs.x + 14.0f * dpi;
+        const ImVec2 ca(x0 + bw - cw - 3.0f * dpi, y0 + 2.0f * dpi), cb(x0 + bw - 3.0f * dpi, y0 + bar - 2.0f * dpi);
+        const bool chov = ImGui::IsMouseHoveringRect(ca, cb);
+        dl->AddRectFilled(ca, cb, col32(chov ? withAlpha(p.error, 0.35f) : p.panel));
+        dl->AddRect(ca, cb, col32(chov ? p.error : p.border));
+        dl->AddText(ImVec2(ca.x + (cw - cs.x) * 0.5f, ca.y + (cb.y - ca.y - cs.y) * 0.5f),
+                    col32(chov ? p.text : p.accent), closeLbl);
+        if (chov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            browser_.close();
+            return;
+        }
+    }
     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), col32(p.focusBorder), 0.0f, 0, 2.0f * dpi);
 
     // Biezaca sciezka.
@@ -213,9 +229,9 @@ void PlayerScreen::drawBrowser(NavInput& nav, const PlayerView& view, PlayerActi
     dl->AddText(ImVec2(x0 + pad, pathY), col32(p.accent), tailFit(where, bw - 2.0f * pad).c_str());
 
     // Uklad: lista, stopka (status, przyciski, legenda).
-    const float rowH = lh * 1.5f;
-    const float legendH = lh * 1.7f;
-    const float btnH = lh + 6.0f * dpi;
+    const float rowH = isTouch ? lh * 2.05f : lh * 1.5f;
+    const float legendH = isTouch ? 0.0f : lh * 1.7f;
+    const float btnH = isTouch ? lh * 1.85f : (lh + 6.0f * dpi);
     const float statusH = lh * 1.3f;
     const float footerH = statusH + btnH + 4.0f * dpi + legendH + 2.0f * pad;
     const float listTop = pathY + lh * 1.4f;
@@ -324,9 +340,15 @@ void PlayerScreen::drawBrowser(NavInput& nav, const PlayerView& view, PlayerActi
     else if (onlyParent && browser_.status().error.empty())
         dl->AddText(ImVec2(lx0 + 10.0f * dpi, listTop + rowH * (n + 0.2f)), col32(p.textDim), tr(Str::BrwEmpty));
 
-    // Mysz: klik zaznacza, dwuklik aktywuje.
-    if (hoverRow >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) browser_.select(hoverRow);
-    if (hoverRow >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    // Mysz: klik zaznacza, dwuklik aktywuje. Dotyk: pojedyncze tapniecie od razu aktywuje wpis.
+    if (hoverRow >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        browser_.select(hoverRow);
+        if (isTouch) {
+            finishBrowser(browser_.activate(), view, actions);
+            if (!browser_.isOpen()) return;
+        }
+    }
+    if (!isTouch && hoverRow >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         browser_.select(hoverRow);
         finishBrowser(browser_.activate(), view, actions);
         if (!browser_.isOpen()) return;
@@ -386,10 +408,12 @@ void PlayerScreen::drawBrowser(NavInput& nav, const PlayerView& view, PlayerActi
         return;
     }
 
-    // Legenda przyciskow pada (zawsze: z pada nie ma innej wskazowki).
-    const float legendY = y0 + bh - legendH - pad * 0.5f;
-    dl->AddLine(ImVec2(x0 + pad, legendY - 2.0f * dpi), ImVec2(x0 + bw - pad, legendY - 2.0f * dpi), col32(p.border));
-    drawHintRow(dl, browserHints(), std::string(), p.notice, x0, legendY, bw, legendH);
+    // Legenda przyciskow pada (na desktopie; na dotyku oszczedzamy miejsce na liste).
+    if (!isTouch) {
+        const float legendY = y0 + bh - legendH - pad * 0.5f;
+        dl->AddLine(ImVec2(x0 + pad, legendY - 2.0f * dpi), ImVec2(x0 + bw - pad, legendY - 2.0f * dpi), col32(p.border));
+        drawHintRow(dl, browserHints(), std::string(), p.notice, x0, legendY, bw, legendH);
+    }
     (void)nav;
 }
 

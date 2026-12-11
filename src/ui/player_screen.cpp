@@ -366,7 +366,7 @@ bool PlayerScreen::wantsAnimation(const PlayerView& v) const
                             std::fabs(quickScrollSmooth_ - quickScrollTarget_) > 0.005f ||
                             std::fabs(folderTrackScrollSmooth_ - folderTrackScrollTarget_) > 0.005f;
     return v.transport.state == TransportState::Playing || v.transport.state == TransportState::Loading ||
-           v.loading || v.scan.active || v.playlistsLoading || dragging_ || seekDrag_ || volumeDrag_ || seekHold_ > 0 || vu_.active() ||
+           v.loading || v.scan.active || v.zip.extracting || v.playlistsLoading || dragging_ || seekDrag_ || volumeDrag_ || seekHold_ > 0 || vu_.active() ||
            scrollAnim || folderTracksLoading_ || (browser_.isOpen() && browser_.loading());
 }
 
@@ -585,6 +585,18 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
     const float trackerH = bodyH - scopeH - gap;
 
     // Okno modalne: panele nie dostaja myszy (pozycja poza ekranem, brak klikniec), dialog ja odzyskuje.
+    if (view.zip.installedSerial != lastZipInstalledSerial_) {
+        lastZipInstalledSerial_ = view.zip.installedSerial;
+        quickDirInit_ = false;
+        if (!view.zip.installedDir.empty()) {
+            loadQuickFolders(view.zip.installedDir.parent_path(), view);
+            requestFolderTracks(view.zip.installedDir, view);
+        }
+    }
+    if (view.zip.readyToInstall && view.zip.serial != lastZipSerial_) {
+        lastZipSerial_ = view.zip.serial;
+        openDialog(DlgKind::ZipInstall);
+    }
     if (view.notice && view.notice->serial != seenNotice_) {
         seenNotice_ = view.notice->serial;
         if (!view.notice->details.empty() || view.notice->needsAck) openDialog(DlgKind::Report);
@@ -708,7 +720,8 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
         constexpr int kLayoutCount = static_cast<int>(sizeof(kLayouts) / sizeof(kLayouts[0]));
         const float padL = 5.0f * dpi;
         const float btnGap = 3.0f * dpi;
-        float totalW = 0.0f;
+        const float menuW = ImGui::CalcTextSize(tr(Str::BtnMenu)).x + 2.0f * padL;
+        float totalW = menuW + btnGap;
         float widths[kLayoutCount] = {};
         for (int i = 0; i < kLayoutCount; ++i) {
             widths[i] = ImGui::CalcTextSize(tr(kLayouts[i].label)).x + 2.0f * padL;
@@ -737,6 +750,17 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
                     }
                 }
                 lx += widths[i] + btnGap;
+            }
+            // Przycisk Menu (Ustawienia) zawsze dostepny w pasku tytulu (kluczowe na ekranie dotykowym bez F10).
+            const ImVec2 ma(lx, wp.y + dpi), mb(lx + menuW, wp.y + bar - dpi);
+            const bool mhov = ImGui::IsMouseHoveringRect(ma, mb);
+            dl->AddRectFilled(ma, mb, col32(settingsOpen_ ? withAlpha(p.accent, 0.25f) : (mhov ? p.gridBeat : p.panel)));
+            dl->AddRect(ma, mb, col32(settingsOpen_ ? p.accent : (mhov ? p.focusBorder : p.border)));
+            dl->AddText(ImVec2(ma.x + padL, wp.y + 2.0f * dpi),
+                        col32(settingsOpen_ || mhov ? p.accent : p.text), tr(Str::BtnMenu));
+            if (mhov) {
+                ImGui::SetTooltip("%s", tr(Str::SetTitle));
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) openSettings();
             }
         }
     }
@@ -1079,7 +1103,8 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
             char loopLbl[24];
             if (loops == 0) std::snprintf(loopLbl, sizeof loopLbl, "inf");
             else std::snprintf(loopLbl, sizeof loopLbl, "%ux", loops);
-            if (quickBtn(bx0, bx0 + qw, "F10", settingsOpen_, tr(Str::SetTitle))) {
+            const bool touchUi = (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_IsTouchScreen) != 0;
+            if (quickBtn(bx0, bx0 + qw, touchUi ? tr(Str::BtnMenu) : "F10", settingsOpen_, tr(Str::SetTitle))) {
                 openSettings();
             }
             if (quickBtn(bx0 + (qw + qGap), bx0 + 2.0f * qw + qGap, loopLbl, loops == 0, tr(Str::SetLoops))) {
@@ -2367,6 +2392,11 @@ void PlayerScreen::drawStatus(const PlayerView& view, PlayerActions& actions, fl
         text = std::string(tr(Str::ErrorPrefix)) + ": " + tr(Str::AudioUnavailable) + " (" +
                tr(Str::AudioSilentFallback) + ")  | " + view.audioError;
         color = p.error;
+    } else if (view.zip.extracting) {
+        char zb[256];
+        std::snprintf(zb, sizeof zb, tr(Str::ZipExtracting), view.zip.archiveName.c_str());
+        text = zb;
+        color = p.accent;
     } else if (view.notice) {
         text = view.notice->text;
         color = view.notice->error ? p.error : p.notice;

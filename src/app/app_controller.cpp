@@ -59,6 +59,9 @@ AppController::AppController(ControllerOptions options) : options_(options)
 
 AppController::~AppController()
 {
+    zipCancel_.store(true, std::memory_order_relaxed);
+    if (zipThread_.joinable()) zipThread_.join();
+    loader::cleanupStagingDir(pendingZipStaging_);
     scans_.clear();   // ScanJob: anuluje i dolacza watek
     flushPersistence(true);
     io_.reset();      // dopisuje zalegle zapisy i dolacza watek
@@ -491,6 +494,7 @@ void AppController::pump()
     }
 
     flushPersistence(false);
+    processZip();
     if (notice_ && !notice_->needsAck && std::chrono::steady_clock::now() >= noticeUntil_ && notice_->details.empty())
         notice_.reset();
     view_.playlists = &model_;

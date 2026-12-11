@@ -195,6 +195,9 @@ void PlayerScreen::confirmDialog(const PlayerView& view, PlayerActions& actions)
             quickDirInit_ = false;
         }
         break;
+    case DlgKind::ZipInstall:
+        actions.confirmZipInstall();
+        break;
     case DlgKind::None: break;
     }
 }
@@ -330,19 +333,21 @@ void PlayerScreen::applyModal(const NavEvent& ev, const PlayerView& view, Player
     switch (ev.action) {
     case Action::Back:
         if (dlg_.kind == DlgKind::Report && !(view.notice && view.notice->needsAck)) actions.dismissNotice();
+        if (dlg_.kind == DlgKind::ZipInstall) actions.cancelZipInstall();
         closeDialog();   // potwierdzenie (needsAck) wymaga Accept
         break;
     case Action::Confirm:
         if ((dlg_.kind == DlgKind::DeleteList || dlg_.kind == DlgKind::ClearList || dlg_.kind == DlgKind::DeleteEntry ||
-             dlg_.kind == DlgKind::NetworkConfirm) &&
-            dlg_.sel == 0)
-            closeDialog();   // "Nie"
-        else confirmDialog(view, actions);
+             dlg_.kind == DlgKind::NetworkConfirm || dlg_.kind == DlgKind::ZipInstall) &&
+            dlg_.sel == 0) {
+            if (dlg_.kind == DlgKind::ZipInstall) actions.cancelZipInstall();
+            closeDialog();   // "Nie" / "Anuluj"
+        } else confirmDialog(view, actions);
         break;
     case Action::Left:
     case Action::Right:
         if (dlg_.kind == DlgKind::DeleteList || dlg_.kind == DlgKind::ClearList || dlg_.kind == DlgKind::DeleteEntry ||
-            dlg_.kind == DlgKind::NetworkConfirm)
+            dlg_.kind == DlgKind::NetworkConfirm || dlg_.kind == DlgKind::ZipInstall)
             dlg_.sel = ev.action == Action::Left ? 0 : 1;
         break;
     case Action::Up:
@@ -396,21 +401,37 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
     const float dpi = ImGui::GetStyle().FontScaleDpi;
     const float lh = ImGui::GetTextLineHeight();
     const ImGuiIO& io = ImGui::GetIO();
+    const bool isTouch = (io.ConfigFlags & ImGuiConfigFlags_IsTouchScreen) != 0;
     const std::vector<int> visRows = settingsRowsForTab(setTab_);
-    const float rowH = lh * 1.42f;
-    const float tabH = lh + 6.0f * dpi;
+    const float rowH = isTouch ? lh * 1.95f : lh * 1.42f;
+    const float tabH = isTouch ? lh * 1.80f : (lh + 6.0f * dpi);
     const float bw = std::min(W - 8.0f * dpi, lh * 46.0f);
-    const float footerH = lh * 9.6f;
+    const float footerH = isTouch ? lh * 2.2f : lh * 9.6f;
     const float maxDialogH = std::max(lh * 14.0f, H - 8.0f * dpi);
     const float idealListH = rowH * static_cast<float>(visRows.size());
-    const float bar = lh + 4.0f * dpi;
+    const float bar = isTouch ? lh * 1.80f : (lh + 4.0f * dpi);
     const float bh = std::min(maxDialogH, bar + tabH + lh * 0.8f + idealListH + footerH);
     const float x0 = (W - bw) * 0.5f;
     const float y0 = std::max(4.0f * dpi, (H - bh) * 0.5f);
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), col32(p.dialog));
-    // Pasek tytulu i obramowanie.
+    // Pasek tytulu i obramowanie + przycisk Zamknij [X] po prawej (kluczowy na dotyku).
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bar), col32(p.focusHeader));
-    dl->AddText(ImVec2(x0 + 6.0f * dpi, y0 + 2.0f * dpi), col32(p.text), tr(Str::SetTitle));
+    dl->AddText(ImVec2(x0 + 8.0f * dpi, y0 + (bar - lh) * 0.5f), col32(p.text), tr(Str::SetTitle));
+    {
+        const char* closeLbl = tr(Str::BrwBtnClose);
+        const ImVec2 cs = ImGui::CalcTextSize(closeLbl);
+        const float cw = cs.x + 14.0f * dpi;
+        const ImVec2 ca(x0 + bw - cw - 3.0f * dpi, y0 + 2.0f * dpi), cb(x0 + bw - 3.0f * dpi, y0 + bar - 2.0f * dpi);
+        const bool chov = ImGui::IsMouseHoveringRect(ca, cb);
+        dl->AddRectFilled(ca, cb, col32(chov ? withAlpha(p.error, 0.35f) : p.panel));
+        dl->AddRect(ca, cb, col32(chov ? p.error : p.border));
+        dl->AddText(ImVec2(ca.x + (cw - cs.x) * 0.5f, ca.y + (cb.y - ca.y - cs.y) * 0.5f),
+                    col32(chov ? p.text : p.accent), closeLbl);
+        if (chov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            settingsOpen_ = false;
+            return;
+        }
+    }
     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), col32(p.focusBorder), 0.0f, 0, 2.0f * dpi);
 
     // Pasek zakladek: Wszystkie | Audio | Wyglad | Biblioteka (LB/RB lub klik).
@@ -531,6 +552,7 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
             } else if (r.adjustable) {
                 const float mx = io.MousePos.x;
                 if (mx >= valX0) activateSetting(i, mx < (valX0 + valX1) * 0.5f ? -1 : +1, view, actions);
+                else if (isTouch) activateSetting(i, +1, view, actions);
             }
         }
         // [E3-sec] kolko nie przelacza urzadzenia audio (0) ani sciezek sieciowych (8): przypadkowa zmiana jest kosztowna.
@@ -552,14 +574,16 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
         const float bySb = listTop + (th - bhSb) * static_cast<float>(setScroll_) / static_cast<float>(maxSetScroll);
         dl->AddRectFilled(ImVec2(x0 + bw - 6.0f * dpi, bySb), ImVec2(x0 + bw - 3.0f * dpi, bySb + bhSb), col32(p.border));
     }
-    ry = listBottom + lh * 0.3f;
-    dl->AddText(ImVec2(labelX, ry), col32(p.textDim), tr(Str::SetControls));
-    ry += lh * 1.3f;
-    for (Str st : {Str::SetCtl1, Str::SetCtl2, Str::SetCtl3, Str::SetCtl4, Str::SetCtl6, Str::SetCtl5}) {
-        clippedText(dl, labelX, x0 + bw - 8.0f * dpi, ry, col32(p.text), tr(st));
-        ry += lh * 1.2f;
+    if (!isTouch) {
+        ry = listBottom + lh * 0.3f;
+        dl->AddText(ImVec2(labelX, ry), col32(p.textDim), tr(Str::SetControls));
+        ry += lh * 1.3f;
+        for (Str st : {Str::SetCtl1, Str::SetCtl2, Str::SetCtl3, Str::SetCtl4, Str::SetCtl6, Str::SetCtl5}) {
+            clippedText(dl, labelX, x0 + bw - 8.0f * dpi, ry, col32(p.text), tr(st));
+            ry += lh * 1.2f;
+        }
+        clippedText(dl, labelX, x0 + bw - 8.0f * dpi, y0 + bh - lh * 1.4f, col32(p.textDim), tr(Str::SetHint));
     }
-    clippedText(dl, labelX, x0 + bw - 8.0f * dpi, y0 + bh - lh * 1.4f, col32(p.textDim), tr(Str::SetHint));
 }
 
 void PlayerScreen::drawDialog(const PlayerView& view, PlayerActions& actions, float W, float H)
@@ -628,6 +652,19 @@ void PlayerScreen::drawDialog(const PlayerView& view, PlayerActions& actions, fl
         body = tr(Str::DlgNetworkWarn);
         buttons = {tr(Str::DlgNo), tr(Str::DlgYes)};
         break;
+    case DlgKind::ZipInstall: {
+        title = tr(Str::DlgZipInstallTitle);
+        const auto u8dir = view.zip.targetDir.generic_u8string();
+        const std::string dirStr(u8dir.begin(), u8dir.end());
+        char zb[1024];
+        std::snprintf(zb, sizeof zb, tr(Str::DlgZipInstallBody),
+                      sanitizeForDisplay(view.zip.archiveName).c_str(),
+                      static_cast<unsigned>(view.zip.musicFiles),
+                      sanitizeForDisplay(dirStr).c_str());
+        body = zb;
+        buttons = {tr(Str::MenuCancel), tr(Str::DlgZipInstallBtn)};
+        break;
+    }
     case DlgKind::EntryMenu:
         title = tr(Str::PanelPlaylist);
         items = {tr(Str::MenuPlay), tr(Str::MenuRemove), tr(Str::MenuMoveUp), tr(Str::MenuMoveDown)};
@@ -756,6 +793,7 @@ void PlayerScreen::drawDialog(const PlayerView& view, PlayerActions& actions, fl
             if (flow.button(buttons[i], true, hotSel, nullptr, hotSel || report) && clickOk) {
                 if (report) { confirmDialog(view, actions); return; }
                 if (i == 1) { confirmDialog(view, actions); return; }
+                if (dlg_.kind == DlgKind::ZipInstall) actions.cancelZipInstall();
                 closeDialog();
                 return;
             }

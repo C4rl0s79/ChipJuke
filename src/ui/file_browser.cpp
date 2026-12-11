@@ -134,7 +134,7 @@ bool matchesMode(const fs::path& filename, BrowserMode mode)
     const std::wstring n = filename.filename().wstring();
     switch (mode) {
     case BrowserMode::AddFiles:
-        return format::isSupportedExtension(filename);
+        return format::isSupportedExtension(filename) || endsWithNoCase(n, L".zip");
     case BrowserMode::ImportM3u: return endsWithNoCase(n, L".m3u") || endsWithNoCase(n, L".m3u8");
     default: return false;
     }

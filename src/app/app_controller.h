@@ -22,6 +22,7 @@
 #include "vgmplay/audio_out.hpp"
 #include "vgmplay/engine.hpp"
 #include "vgmplay/pcm_ring.hpp"
+#include "vgmplay/zip_extract.hpp"
 #include "vgmplay_ui/channel_mix.h"
 #include "vgmplay_ui/channel_scopes.h"
 #include "vgmplay/chipstate.hpp"
@@ -167,6 +168,9 @@ public:
     void loadFileToPlaylist(const std::filesystem::path& file) override;
     void importM3uFile(const std::filesystem::path& file) override { submitImportM3u(file); }
     void exportM3uFile(const std::filesystem::path& file) override { submitExportM3u(file); }
+    void inspectZipArchive(const std::filesystem::path& zipPath) override;
+    void confirmZipInstall() override;
+    void cancelZipInstall() override;
 
     // Prev w pierwszych kPrevRestartSeconds sekundach -> poprzedni wpis; pozniej poczatek utworu.
     static constexpr double kPrevRestartSeconds = 3.0;
@@ -229,6 +233,7 @@ private:
     void restoreSession();
     void processInbox();
     void processScans();
+    void processZip();
     void flushPersistence(bool force);
     [[nodiscard]] settings::Settings settingsForSave() const;
     void markSettingsDirty();
@@ -356,6 +361,25 @@ private:
     std::function<void(DialogRequest)> dialogHandler_;
     std::mutex inboxMutex_;
     std::vector<std::function<void()>> inbox_;   // chroniony inboxMutex_
+
+    // Rozpakowywanie archiwow .zip w tle i instalacja do bazy kolekcji.
+    struct ZipJobDone {
+        std::uint64_t id = 0;
+        std::string archiveName;
+        std::filesystem::path collectionRoot;
+        std::filesystem::path targetDir;
+        loader::ZipExtractResult result;
+    };
+    std::thread zipThread_;
+    std::atomic<bool> zipCancel_{false};
+    std::mutex zipMutex_;
+    std::optional<ZipJobDone> zipDone_;
+    std::uint64_t zipJobId_ = 0;
+    std::filesystem::path pendingZipStaging_;
+    std::filesystem::path pendingZipTarget_;
+    std::filesystem::path pendingZipCollectionRoot_;
+    std::string pendingZipArchiveName_;
+    std::size_t pendingZipMusicFiles_ = 0;
 };
 
 } // namespace vgmplay::app
