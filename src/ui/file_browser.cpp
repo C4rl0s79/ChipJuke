@@ -20,9 +20,9 @@
 #endif
 #include <windows.h>
 #include <winioctl.h>
+#endif
 
 #include "fs_util.hpp"   // wewnetrzny naglowek modulu settings: isReservedDeviceName, finalPathOf
-#endif
 
 namespace vgmplay::ui {
 namespace fs = std::filesystem;
@@ -496,7 +496,11 @@ Listing listDirectory(const fs::path& dir, const ListOptions& opt, const std::at
         std::error_code e2;
         const fs::path name = de.path().filename();
         const fs::file_type lt = de.symlink_status(e2).type();
+#ifdef _WIN32
         const bool isLink = !e2 && (lt == fs::file_type::symlink || lt == fs::file_type::junction);
+#else
+        const bool isLink = !e2 && (lt == fs::file_type::symlink);
+#endif
         e2.clear();
         bool isDir = false, dirOk = true, netLink = false;
         if (isLink && !opt.allowNetwork) {
