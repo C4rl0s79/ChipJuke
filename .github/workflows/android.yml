@@ -57,7 +57,7 @@ jobs:
       - name: Fetch SDL3 Java glue sources
         run: |
           mkdir -p android/sdl3-java/org/libsdl/app
-          git clone --depth 1 --branch release-3.2.8 https://github.com/libsdl-org/SDL.git /tmp/sdl3-src
+          git clone --depth 1 --branch release-3.4.20 https://github.com/libsdl-org/SDL.git /tmp/sdl3-src
           cp -r /tmp/sdl3-src/android-project/app/src/main/java/org/libsdl/app/* android/sdl3-java/org/libsdl/app/
           rm -rf /tmp/sdl3-src
 

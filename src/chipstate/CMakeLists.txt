@@ -21,3 +21,7 @@ target_include_directories(vgmplay_chipstate PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(vgmplay_chipstate PUBLIC vgmplay::options vgmplay::format)
 target_link_libraries(vgmplay_chipstate PRIVATE gme::gme libopenmpt::libopenmpt sidplayfp_static upse_static)
 target_compile_definitions(vgmplay_chipstate PRIVATE BLARGG_LITTLE_ENDIAN=1)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    # libgme jest budowane z -fno-rtti; StepBuffer dziedziczy z Multi_Buffer.
+    set_source_files_properties(gme_pattern.cpp PROPERTIES COMPILE_OPTIONS "-fno-rtti")
+endif()
