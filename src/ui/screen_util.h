@@ -23,6 +23,21 @@ std::string sourceLabel(const input::BindingSource& s);
 std::string classLabel(std::span<const input::Binding> b, input::Action a, input::SourceClass cls);
 void clippedText(ImDrawList* dl, float x0, float x1, float y, ImU32 color, const char* text);
 
+inline bool isTouchScreen() noexcept
+{
+    return (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_IsTouchScreen) != 0;
+}
+
+// Na ekranie dotykowym aktywacja elementu listy (folder, utwor, plik, opcja) nastepuje dopiero
+// przy podniesieniu palca (IsMouseReleased), o ile palec nie przesunal sie jak przy przewijaniu.
+inline bool touchTapReleased(float dpi) noexcept
+{
+    if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left)) return false;
+    const ImVec2 d = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f);
+    const float maxMove = 10.0f * (dpi > 0.4f ? dpi : 0.4f);
+    return (d.x * d.x + d.y * d.y) <= (maxMove * maxMove);
+}
+
 // Rzad przyciskow tekstowych z zawijaniem do nastepnej linii.
 struct ButtonFlow {
     ImDrawList* dl = nullptr;

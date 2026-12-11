@@ -1076,7 +1076,6 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
             const float qGap = 3.0f * dpi;
             const float hpfW = std::clamp(leftColW * 0.19f, lh * 2.8f, leftColW * 0.23f);
             const float lpfW = std::clamp(leftColW * 0.27f, lh * 3.8f, leftColW * 0.32f);
-            const float qw = std::max(1.0f, (leftColW - hpfW - lpfW - 5.0f * qGap) * 0.25f);
 
             const bool hpfOn = view.settings && view.settings->playback.hpfFilter;
             if (hifiBtn(leftX0, leftX0 + hpfW, "HPF", 1, hpfOn ? 1 : 0, tr(Str::SetHpfFilter))) {
@@ -1104,21 +1103,26 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
             if (loops == 0) std::snprintf(loopLbl, sizeof loopLbl, "inf");
             else std::snprintf(loopLbl, sizeof loopLbl, "%ux", loops);
             const bool touchUi = (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_IsTouchScreen) != 0;
-            if (quickBtn(bx0, bx0 + qw, touchUi ? tr(Str::BtnMenu) : "F10", settingsOpen_, tr(Str::SetTitle))) {
+            const float remW = std::max(4.0f, btnsRight - bx0 - 3.0f * qGap);
+            const float menuW = touchUi ? remW * 0.34f : remW * 0.25f;
+            const float otherW = (remW - menuW) / 3.0f;
+            if (quickBtn(bx0, bx0 + menuW, touchUi ? tr(Str::BtnMenu) : "F10", settingsOpen_, tr(Str::SetTitle))) {
                 openSettings();
             }
-            if (quickBtn(bx0 + (qw + qGap), bx0 + 2.0f * qw + qGap, loopLbl, loops == 0, tr(Str::SetLoops))) {
+            const float bx1 = bx0 + menuW + qGap;
+            if (quickBtn(bx1, bx1 + otherW, loopLbl, loops == 0, tr(Str::SetLoops))) {
                 if (view.settings) {
                     settings::Settings s = *view.settings;
                     s.playback.loopCount = (s.playback.loopCount == 1u) ? 2u : (s.playback.loopCount == 2u ? 0u : 1u);
                     actions.applySettings(s);
                 }
             }
-            if (quickBtn(bx0 + 2.0f * (qw + qGap), bx0 + 3.0f * qw + 2.0f * qGap,
-                         jp(view) ? "JP" : "EN", jp(view), tr(Str::Gd3Toggle))) {
+            const float bx2 = bx1 + otherW + qGap;
+            if (quickBtn(bx2, bx2 + otherW, jp(view) ? "JP" : "EN", jp(view), tr(Str::Gd3Toggle))) {
                 toggleGd3(view, actions);
             }
-            if (quickBtn(bx0 + 3.0f * (qw + qGap), btnsRight, "F12", diag_, tr(Str::Diagnostics))) {
+            const float bx3 = bx2 + otherW + qGap;
+            if (quickBtn(bx3, btnsRight, "F12", diag_, tr(Str::Diagnostics))) {
                 diag_ = !diag_;
             }
         }
@@ -2065,6 +2069,9 @@ void PlayerScreen::drawScope(const PlayerView& view, PlayerActions& actions, flo
         masterScopeMode_ = static_cast<MasterScopeMode>(view.settings->ui.masterScopeView);
     const Palette& p = palette();
     if (!beginPanel("##scope", x, y, w, h)) { ImGui::End(); return; }
+    const bool compactScope = isCompactLayout(view) || isPianoRollLayout(view);
+    const float scopeFontScale = effectivePanelFontScale(view.settings ? view.settings->ui.fontScaleTracker : 0.0f, compactScope);
+    ScopedFontScale fontGuard(std::fabs(scopeFontScale - 1.0f) > 0.005f, scopeFontScale);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float bar = drawFrame(dl, tr(Str::PanelScope), false);
     const float dpi = ImGui::GetStyle().FontScaleDpi;

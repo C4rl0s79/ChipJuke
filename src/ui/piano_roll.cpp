@@ -157,6 +157,20 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
 {
     const Palette& p = palette();
     if (!beginPanel("##tracker", x, y, w, h)) { ImGui::End(); return; }
+    struct PianoFontGuard {
+        bool pushed = false;
+        explicit PianoFontGuard(float scale)
+        {
+            if (std::fabs(scale - 1.0f) > 0.005f) {
+                ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * scale);
+                pushed = true;
+            }
+        }
+        ~PianoFontGuard() { if (pushed) ImGui::PopFont(); }
+    };
+    const float rawScale = view.settings ? view.settings->ui.fontScaleTracker : 0.0f;
+    const float trkScale = (rawScale > 0.01f) ? std::clamp(rawScale, 0.5f, 1.5f) : CompactLayoutConfig::FONT_SCALE;
+    PianoFontGuard fontGuard(trkScale);
     if (clickedInside()) nav.setFocus(Panel::Tracker);
     kGrid_.begin();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -412,9 +426,11 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
                 drawFocusRing(dl, ImVec2(cardA.x + dpi, cardA.y + dpi), ImVec2(cardB.x - dpi, cardB.y - dpi), dpi);
             }
 
-            // Klikniecie karty: lewy = Mute, prawy = Solo.
+            // Klikniecie karty: lewy = Mute, prawy = Solo (na dotyku dopiero na release bez przewijania).
             if (cardHover) {
-                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                const bool cardClick = isTouchScreen() ? touchTapReleased(dpi)
+                                                       : ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+                if (cardClick) {
                     chan_ = ch;
                     actions.toggleChannelMute(ch);
                 } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {

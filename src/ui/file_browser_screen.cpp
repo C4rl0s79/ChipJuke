@@ -340,15 +340,11 @@ void PlayerScreen::drawBrowser(NavInput& nav, const PlayerView& view, PlayerActi
     else if (onlyParent && browser_.status().error.empty())
         dl->AddText(ImVec2(lx0 + 10.0f * dpi, listTop + rowH * (n + 0.2f)), col32(p.textDim), tr(Str::BrwEmpty));
 
-    // Mysz: klik zaznacza, dwuklik aktywuje. Dotyk: pojedyncze tapniecie od razu aktywuje wpis.
-    if (hoverRow >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    // Mysz: klik zaznacza, dwuklik aktywuje. Dotyk: tap (release bez przewijania) aktywuje wpis.
+    if (hoverRow >= 0 && !isTouch && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         browser_.select(hoverRow);
-        if (isTouch) {
-            finishBrowser(browser_.activate(), view, actions);
-            if (!browser_.isOpen()) return;
-        }
     }
-    if (!isTouch && hoverRow >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    if (hoverRow >= 0 && (isTouch ? touchTapReleased(dpi) : ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))) {
         browser_.select(hoverRow);
         finishBrowser(browser_.activate(), view, actions);
         if (!browser_.isOpen()) return;

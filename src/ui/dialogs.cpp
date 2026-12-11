@@ -544,7 +544,7 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
         const Row& r = rows[static_cast<std::size_t>(i)];
         const ImVec2 a(x0 + 3.0f * dpi, ry), b(x0 + bw - (maxSetScroll > 0 ? 8.0f : 3.0f) * dpi, ry + rowH);
         const bool hover = ImGui::IsMouseHoveringRect(a, b);
-        if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (hover && (isTouch ? touchTapReleased(dpi) : ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
             setSel_ = i;
             if (i == 10) openBindings(view);
             else if (i == 16) {

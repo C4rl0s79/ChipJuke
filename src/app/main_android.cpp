@@ -178,12 +178,13 @@ int main(int /*argc*/, char* /*argv*/[])
                              static_cast<int>(fontBytes.size()));
 
     auto computeTouchScale = [](SDL_Window* win) -> float {
-        float sc = SDL_GetWindowDisplayScale(win);
         int winW = 0, winH = 0;
         SDL_GetWindowSize(win, &winW, &winH);
         const float shortSide = static_cast<float>(std::min(winW, winH));
-        const float autoSc = (shortSide > 100.0f) ? (shortSide / 460.0f) : 1.5f;
-        return std::clamp(std::max(sc, autoSc), 1.5f, 3.8f);
+        if (shortSide <= 100.0f) return 1.0f;
+        // Telefon/tablet ogladany z bliska: celujemy w ~44 bazowe linie na wysokosc ekranu
+        // niezaleznie od tego, czy SDL zwraca rozmiar w dp czy w pikselach (shortSide / 704).
+        return std::clamp(shortSide / 704.0f, 0.55f, 2.0f);
     };
 
     float dpiScale = computeTouchScale(window);
@@ -285,8 +286,8 @@ int main(int /*argc*/, char* /*argv*/[])
             const float py = e.tfinger.y * static_cast<float>(winH);
             const float dx = px - touchStartX;
             const float dyTotal = py - touchStartY;
-            if (!touchScrollActive && std::abs(dyTotal) > 14.0f * dpiScale &&
-                std::abs(dyTotal) > std::abs(dx) * 1.2f) {
+            if (!touchScrollActive && std::abs(dyTotal) > 12.0f * dpiScale &&
+                std::abs(dyTotal) > std::abs(dx)) {
                 touchScrollActive = true;
                 ImGui::GetIO().AddMouseButtonEvent(0, false);
             }
@@ -294,7 +295,7 @@ int main(int /*argc*/, char* /*argv*/[])
                 const float dy = py - touchLastY;
                 ImGuiIO& curIo = ImGui::GetIO();
                 curIo.AddMousePosEvent(px, py);
-                curIo.AddMouseWheelEvent(0.0f, dy / (26.0f * dpiScale));
+                curIo.AddMouseWheelEvent(0.0f, dy / (22.0f * dpiScale));
                 touchLastY = py;
                 settle = 12;
                 return;

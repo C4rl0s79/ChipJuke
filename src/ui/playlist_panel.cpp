@@ -355,9 +355,11 @@ void PlayerScreen::drawQuickFolders(NavInput& nav, const PlayerView& view, Playe
                         showOpenBtn ? ">" : "+");
         }
 
+        const bool touchMode = isTouchScreen();
+        const bool activateClick = touchMode ? touchTapReleased(dpi) : ImGui::IsMouseClicked(ImGuiMouseButton_Left);
         if (hovRightBtn) {
             ImGui::SetTooltip("%s", tr(showOpenBtn ? Str::FoldersTipOpen : Str::FoldersTipAdd));
-            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            if (activateClick) {
                 nav.setFocus(Panel::Playlist);
                 if (showOpenBtn) {
                     navigateTo = item.path;
@@ -370,7 +372,7 @@ void PlayerScreen::drawQuickFolders(NavInput& nav, const PlayerView& view, Playe
                           : isGroupFile ? Str::FoldersTipM3u
                           : (opensDir ? Str::FoldersTipOpen : Str::FolderTracksTitle);
             ImGui::SetTooltip("%s", tr(tip));
-            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            if (activateClick) {
                 nav.setFocus(Panel::Playlist);
                 if (item.kind == QuickItemKind::Zip) {
                     actions.inspectZipArchive(item.path);
@@ -647,13 +649,14 @@ void PlayerScreen::drawFolderTracks(NavInput& nav, const PlayerView& view, Playe
         dl->AddRectFilled(ImVec2(x + w - 4.0f * dpi, by), ImVec2(x + w - 2.0f * dpi, by + bh), col32(p.border));
     }
 
-    const bool isTouch = (io.ConfigFlags & ImGuiConfigFlags_IsTouchScreen) != 0;
-    if (hoverOrigIdx >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    const bool isTouch = isTouchScreen();
+    if (hoverOrigIdx >= 0 && !isTouch && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         nav.setFocus(Panel::Playlist);
         folderTrackSel_ = hoverOrigIdx;
-        if (isTouch) actions.playFolderTrack(folderDisplayTracks_, static_cast<std::size_t>(hoverOrigIdx));
     }
-    if (!isTouch && hoverOrigIdx >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    if (hoverOrigIdx >= 0 && (isTouch ? touchTapReleased(dpi) : ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))) {
+        nav.setFocus(Panel::Playlist);
+        folderTrackSel_ = hoverOrigIdx;
         actions.playFolderTrack(folderDisplayTracks_, static_cast<std::size_t>(hoverOrigIdx));
     }
     if (hoverOrigIdx >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
@@ -1261,21 +1264,18 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
         dl->AddRectFilled(ImVec2(wp.x + w - 4.0f * dpi, by), ImVec2(wp.x + w - 2.0f * dpi, by + bh), col32(p.border));
     }
 
-    // ---- mysz: wybor, dwuklik = odtworz, prawy = menu, przeciaganie = przenies; dotyk: pojedynczy tap = odtworz ----
-    const bool isTouch = (io.ConfigFlags & ImGuiConfigFlags_IsTouchScreen) != 0;
-    if (hoverRow >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    // ---- mysz: wybor, dwuklik = odtworz, prawy = menu, przeciaganie = przenies; dotyk: tap (release bez scrolla) = odtworz ----
+    const bool isTouch = isTouchScreen();
+    if (hoverRow >= 0 && !isTouch && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         nav.setFocus(Panel::Playlist);
         plSel_ = hoverRow;
-        if (isTouch) {
-            actions.playEntry(static_cast<std::size_t>(hoverRow));
-            dragFrom_ = -1;
-        } else {
-            dragFrom_ = hoverRow;
-            dragging_ = false;
-            dragStart_ = io.MousePos;
-        }
+        dragFrom_ = hoverRow;
+        dragging_ = false;
+        dragStart_ = io.MousePos;
     }
-    if (!isTouch && hoverRow >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    if (hoverRow >= 0 && (isTouch ? touchTapReleased(dpi) : ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))) {
+        nav.setFocus(Panel::Playlist);
+        plSel_ = hoverRow;
         actions.playEntry(static_cast<std::size_t>(hoverRow));
         dragFrom_ = -1;
     }
