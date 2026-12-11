@@ -437,8 +437,8 @@ void AppController::restoreSession()
             const auto sep = [](wchar_t ch) { return ch == L'\\' || ch == L'/'; };
             return w.size() >= 2 && sep(w[0]) && sep(w[1]);
         };
-        const std::wstring sess = fs::path(std::u8string(settings_.session.trackPath.begin(), settings_.session.trackPath.end())).native();
-        if (!options_.allowNetworkPaths && (isUnc(path.native()) || isUnc(sess))) return;
+        const std::wstring sess = fs::path(std::u8string(settings_.session.trackPath.begin(), settings_.session.trackPath.end())).wstring();
+        if (!options_.allowNetworkPaths && (isUnc(path.wstring()) || isUnc(sess))) return;
     }
     Restore r;
     r.path = path;

@@ -272,7 +272,7 @@ std::size_t PlaylistModel::updateEntryMeta(std::span<const EntryMetaUpdate> upda
     };
     // Klucz: sciezka znormalizowana (bez rozrozniania wielkosci liter) + "#subtrack".
     auto makeKey = [](const std::filesystem::path& p, std::uint16_t sub) {
-        std::wstring k = fsutil::foldPathKey(p.lexically_normal().native());
+        std::wstring k = fsutil::foldPathKey(p.lexically_normal().wstring());
         k.push_back(L'#');
         k += std::to_wstring(sub);
         return k;
@@ -309,7 +309,7 @@ std::size_t PlaylistModel::updateEntryMeta(std::span<const EntryMetaUpdate> upda
 std::size_t PlaylistModel::expandFileEntries(const std::filesystem::path& path, std::span<const Entry> expanded)
 {
     if (path.empty() || expanded.empty()) return 0;
-    const std::wstring target = fsutil::foldPathKey(path.lexically_normal().native());
+    const std::wstring target = fsutil::foldPathKey(path.lexically_normal().wstring());
     std::size_t expandedFiles = 0;
     try {
         std::vector<Entry> sanitized;
@@ -324,7 +324,7 @@ std::size_t PlaylistModel::expandFileEntries(const std::filesystem::path& path, 
         for (Playlist& p : lists_) {
             for (std::size_t i = 0; i < p.entries.size();) {
                 Entry& cur = p.entries[i];
-                if (!cur.expandable || fsutil::foldPathKey(cur.path.lexically_normal().native()) != target) {
+                if (!cur.expandable || fsutil::foldPathKey(cur.path.lexically_normal().wstring()) != target) {
                     ++i;
                     continue;
                 }

@@ -278,7 +278,7 @@ std::string exportM3u(const Playlist& list, const M3uExportOptions& options)
             const fs::path np = lexicalNormal(p);
             if (isWithin(base, np)) {
                 fs::path rel = np.lexically_relative(base);
-                if (!rel.empty() && rel.native().rfind(L"..", 0) != 0) p = rel;
+                if (!rel.empty() && rel.wstring().rfind(L"..", 0) != 0) p = rel;
             }
         }
         std::wstring s = p.generic_wstring();

@@ -454,7 +454,12 @@ bool isDirectoryWritable(const std::filesystem::path& dir)
     if (!std::filesystem::is_directory(dir, ec) || ec) return false;
     // Proba utworzenia pliku, ktory system sam usunie przy zamknieciu uchwytu.
     static std::atomic<std::uint32_t> counter{0};
-    std::filesystem::path probe = dir / (L".vgmplay-write-test-" + std::to_wstring(::GetCurrentProcessId()) + L"-" +
+#if defined(_WIN32)
+    const unsigned long pid = ::GetCurrentProcessId();
+#else
+    const unsigned long pid = static_cast<unsigned long>(::getpid());
+#endif
+    std::filesystem::path probe = dir / (L".vgmplay-write-test-" + std::to_wstring(pid) + L"-" +
                                          std::to_wstring(counter.fetch_add(1)) + L".tmp");
 #if defined(_WIN32)
     // DELETE jest wymagane przez FILE_FLAG_DELETE_ON_CLOSE (bez niego folder zapisywalny moglby byc uznany za niezapisywalny).
@@ -467,7 +472,6 @@ bool isDirectoryWritable(const std::filesystem::path& dir)
     std::ofstream out(probe, std::ios::binary | std::ios::trunc);
     if (!out.good()) return false;
     out.close();
-    std::error_code ec;
     std::filesystem::remove(probe, ec);
     return true;
 #endif
@@ -475,7 +479,7 @@ bool isDirectoryWritable(const std::filesystem::path& dir)
 
 bool migrateLegacyAppDataDir(const std::filesystem::path& appDataDir)
 {
-    if (appDataDir.empty() || fsutil::startsWithDoubleSeparator(appDataDir.native())) return false;
+    if (appDataDir.empty() || fsutil::startsWithDoubleSeparator(appDataDir.wstring())) return false;
     std::error_code ec;
     const auto oldDir = appDataDir / kLegacyAppDataDirName;
     const auto newDir = appDataDir / kAppDataDirName;
@@ -492,7 +496,7 @@ SettingsLocation resolveSettingsLocation(const std::filesystem::path& exeDir, co
 {
     if (isDirectoryWritable(exeDir)) return SettingsLocation{exeDir / kSettingsFileName, true};
     // appDataDir ze sciezka sieciowa / przestrzenia urzadzen (UNC, \?\, \.\) jest odrzucany: traktujemy jak brak.
-    if (appDataDir.empty() || fsutil::startsWithDoubleSeparator(appDataDir.native())) return SettingsLocation{exeDir / kSettingsFileName, false};   // ostatnia deska ratunku
+    if (appDataDir.empty() || fsutil::startsWithDoubleSeparator(appDataDir.wstring())) return SettingsLocation{exeDir / kSettingsFileName, false};   // ostatnia deska ratunku
     return SettingsLocation{appDataDir / kAppDataDirName / kSettingsFileName, false};
 }
 
