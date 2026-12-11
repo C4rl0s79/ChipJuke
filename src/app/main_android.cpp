@@ -206,7 +206,7 @@ int main(int /*argc*/, char* /*argv*/[])
 
     // Na Androidzie wszystkie okna wyboru plikow/folderow kierujemy do wbudowanej przegladarki plikow.
     controller->setOpenDialogHandler([&] {
-        screen.openBrowser(vgmplay::ui::BrowserMode::OpenFiles, controller->view());
+        screen.openBrowser(vgmplay::ui::BrowserMode::AddFiles, controller->view());
     });
     controller->setDialogHandler([&](vgmplay::app::DialogRequest req) {
         using DR = vgmplay::app::DialogRequest;
