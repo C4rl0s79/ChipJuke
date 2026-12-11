@@ -749,7 +749,9 @@ void Engine::requestStop() noexcept { impl_->stopFlag.store(true, std::memory_or
 
 void Engine::run()
 {
+#if defined(_WIN32)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+#endif
     impl_->loop();
 }
 
