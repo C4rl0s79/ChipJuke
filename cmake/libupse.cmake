@@ -40,14 +40,16 @@ target_include_directories(upse_static
         "${_upse_src_dir}"
 )
 
-target_compile_definitions(upse_static
-    PUBLIC
-        WIN32_MSC
-    PRIVATE
-        WIN32
-        WIN32_LEAN_AND_MEAN
-        _CRT_SECURE_NO_WARNINGS
-)
+if(WIN32)
+    target_compile_definitions(upse_static
+        PUBLIC
+            WIN32_MSC
+        PRIVATE
+            WIN32
+            WIN32_LEAN_AND_MEAN
+            _CRT_SECURE_NO_WARNINGS
+    )
+endif()
 
 target_link_libraries(upse_static
     PUBLIC
