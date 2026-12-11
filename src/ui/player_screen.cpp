@@ -2132,13 +2132,13 @@ void PlayerScreen::drawScope(const PlayerView& view, PlayerActions& actions, flo
 
     const float ax = wp.x + 4.0f * dpi, ay = wp.y + bar + 4.0f * dpi;
     const float fullW = w - 8.0f * dpi, ah = h - bar - 8.0f * dpi;
-    if (fullW < 12.0f || ah < 8.0f) { ImGui::End(); return; }
+    if (fullW < 12.0f || ah < 8.0f) { fontGuard.pop(); ImGui::End(); return; }
 
     if (masterScopeMode_ == MasterScopeMode::Oscilloscope) {
         const float vuBarW = 9.0f * dpi;
         const float vuRegion = 2.0f * vuBarW + 14.0f * dpi; // dwa slupki master L/R po prawej
         const float aw = fullW - vuRegion;
-        if (aw < 8.0f) { ImGui::End(); return; }
+        if (aw < 8.0f) { fontGuard.pop(); ImGui::End(); return; }
         const float cy = ay + ah * 0.5f;
 
         for (int i = 1; i < 8; ++i) {
@@ -2367,6 +2367,7 @@ void PlayerScreen::drawScope(const PlayerView& view, PlayerActions& actions, flo
                 clippedText(dl, mx0, mx0 + mw, ty + lh + 2.0f * dpi, col32(p.textDim), line2);
         }
     }
+    fontGuard.pop();
     ImGui::End();
 }
 

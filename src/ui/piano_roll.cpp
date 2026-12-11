@@ -166,7 +166,14 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
                 pushed = true;
             }
         }
-        ~PianoFontGuard() { if (pushed) ImGui::PopFont(); }
+        void pop()
+        {
+            if (pushed) {
+                ImGui::PopFont();
+                pushed = false;
+            }
+        }
+        ~PianoFontGuard() { pop(); }
     };
     const float rawScale = view.settings ? view.settings->ui.fontScaleTracker : 0.0f;
     const float trkScale = (rawScale > 0.01f) ? std::clamp(rawScale, 0.5f, 1.5f) : CompactLayoutConfig::FONT_SCALE;
@@ -222,6 +229,7 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
         visCols_ = 0;
         kGrid_.reg(1, 0);
         kGrid_.end();
+        fontGuard.pop();
         ImGui::End();
         return;
     }
@@ -614,6 +622,7 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
         dl->AddRectFilled(ImVec2(sbX, thumbY), ImVec2(sbX + sbW, thumbY + thumbH), col32(p.focusBorder), 2.0f * dpi);
     }
 
+    fontGuard.pop();
     ImGui::End();
 }
 
