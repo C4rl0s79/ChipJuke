@@ -47,6 +47,7 @@ jobs:
           key: vcpkg-android-arm64-${{ hashFiles('vcpkg.json') }}
           restore-keys: |
             vcpkg-android-arm64-
+          save-always: true
 
       - name: Export Android & vcpkg environment
         run: |

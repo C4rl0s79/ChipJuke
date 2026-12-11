@@ -89,7 +89,7 @@ void appendUtf8Cp(std::string& out, std::uint32_t cp)
     return true;
 }
 
-std::string decodeShiftJisOrLatin1ToUtf8(std::string_view raw, UINT codePage)
+std::string decodeShiftJisOrLatin1ToUtf8(std::string_view raw, std::uint32_t codePage)
 {
     if (raw.empty() || isValidUtf8(raw)) return std::string(raw);
 #if defined(_WIN32)
@@ -181,7 +181,7 @@ detail::Utf8Result sanitizeTagStr(std::string_view utf8, std::uint32_t maxBytes,
     return r;
 }
 
-void setTagField(std::string& dst, Gd3Tag& tags, std::string_view raw, UINT fallbackCp,
+void setTagField(std::string& dst, Gd3Tag& tags, std::string_view raw, std::uint32_t fallbackCp,
                  std::uint32_t maxBytes, bool allowLf = false)
 {
     if (raw.empty()) return;
@@ -425,7 +425,7 @@ Result<LibvgmExtraInfo> parseS98(std::span<const std::uint8_t> f, const Limits& 
                 tagRaw.remove_prefix(3);
                 isUtf8 = true;
             }
-            const UINT cp = isUtf8 ? CP_UTF8 : 932u;
+            const std::uint32_t cp = isUtf8 ? 65001u : 932u;
             while (!tagRaw.empty()) {
                 const std::size_t nl = tagRaw.find('\n');
                 std::string_view line = nl == std::string_view::npos ? tagRaw : tagRaw.substr(0, nl);

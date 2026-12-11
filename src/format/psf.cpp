@@ -327,9 +327,10 @@ void parseTagSection(std::span<const std::uint8_t> tagBytes, const Limits& limit
                     std::min<std::uint64_t>(*ms, 60'000ull));
             }
         } else if (key == "volume") {
-            float v = 1.0f;
-            const auto res = std::from_chars(val.data(), val.data() + val.size(), v);
-            if (res.ec == std::errc{} && std::isfinite(v) && v > 0.0f) {
+            const std::string vs(val);
+            char* endp = nullptr;
+            const float v = std::strtof(vs.c_str(), &endp);
+            if (endp && endp != vs.c_str() && std::isfinite(v) && v > 0.0f) {
                 out.volume = std::clamp(v, 0.01f, 8.0f);
             }
         } else if (key == "_refresh") {
