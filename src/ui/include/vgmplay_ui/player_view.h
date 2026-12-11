@@ -112,6 +112,11 @@ struct PlayerView {
     std::filesystem::path folderViewTrackPath;
     std::uint16_t folderViewSubtrack = 0;
 
+    // Okladka / tlo gry (PNG z katalogu biezacego utworu), zarzadzane przez backend DX11 w main.cpp.
+    std::uintptr_t coverTexture = 0;
+    int coverWidth = 0;
+    int coverHeight = 0;
+
     [[nodiscard]] bool hasTrack() const { return track && info; }
 };
 

@@ -9,7 +9,11 @@
 #include <string>
 #include <vector>
 
+#if defined(_WIN32)
 #include <windows.h>
+#else
+#include <thread>
+#endif
 
 #include "vgmplay/channel_scopes.hpp"
 #include "vgmplay/pcm_ring.hpp"
@@ -36,6 +40,7 @@ template <class... Fs> Overloaded(Fs...) -> Overloaded<Fs...>;
 // Precyzyjne oczekiwanie (~1-2 ms) niezaleznie od globalnej rozdzielczosci zegara systemu.
 class PreciseSleeper {
 public:
+#if defined(_WIN32)
     PreciseSleeper()
     {
         timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
@@ -58,6 +63,17 @@ public:
 
 private:
     HANDLE timer_ = nullptr;
+#else
+    PreciseSleeper() = default;
+    ~PreciseSleeper() = default;
+    PreciseSleeper(const PreciseSleeper&) = delete;
+    PreciseSleeper& operator=(const PreciseSleeper&) = delete;
+
+    void sleepMs(std::uint32_t ms) const
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    }
+#endif
 };
 
 [[nodiscard]] float volumeCurve(float linear) noexcept

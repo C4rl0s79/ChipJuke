@@ -111,6 +111,12 @@ public:
     // Watek UI, raz na klatke: wyniki workera, komendy do silnika, zdarzenia, scope, snapshot.
     void pump();
     [[nodiscard]] const ui::PlayerView& view() const { return view_; }
+    void setCoverArt(std::uintptr_t texture, int width, int height) noexcept
+    {
+        view_.coverTexture = texture;
+        view_.coverWidth = width;
+        view_.coverHeight = height;
+    }
 
     // --- ui::PlayerActions (watek UI) ---
     void requestOpenFile() override;

@@ -1,5 +1,7 @@
 // vgmplay - library: ScanJob (skan katalogow we wlasnym watku, bez parsowania plikow).
+#if defined(_WIN32)
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -23,10 +25,15 @@ constexpr std::size_t kMaxPendingDirs = 100000;   // limit stosu katalogow do od
 
 std::wstring lowerKey(std::wstring s)
 {
+#if defined(_WIN32)
     if (!s.empty()) ::CharLowerBuffW(s.data(), static_cast<DWORD>(s.size()));
+#else
+    for (wchar_t& c : s) c = static_cast<wchar_t>(std::towlower(c));
+#endif
     return s;
 }
 
+#if defined(_WIN32)
 // Sciezka rozszerzona (\\?\...), by skan nie ograniczal sie do MAX_PATH.
 std::wstring toExtended(std::wstring w)
 {
@@ -43,6 +50,7 @@ bool isLinkReparse(const WIN32_FIND_DATAW& fd)
     // Tylko dowiazania symboliczne i junctions; inne znaczniki (chmura OneDrive, dedup) to zwykle pliki.
     return fd.dwReserved0 == IO_REPARSE_TAG_SYMLINK || fd.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT;
 }
+#endif
 
 } // namespace
 
@@ -74,9 +82,9 @@ struct ScanJob::Impl {
         }
         try {
             std::stable_sort(r.files.begin(), r.files.end(), [](const FoundFile& a, const FoundFile& b) {
-                const std::wstring ka = lowerKey(a.path.native()), kb = lowerKey(b.path.native());
+                const std::wstring ka = lowerKey(a.path.wstring()), kb = lowerKey(b.path.wstring());
                 if (ka != kb) return ka < kb;
-                return a.path.native() < b.path.native();
+                return a.path.wstring() < b.path.wstring();
             });
         } catch (...) {
         }
@@ -106,15 +114,17 @@ struct ScanJob::Impl {
             return false;
         };
 
-        struct Dir { std::wstring path; std::uint32_t depth; };
+        struct Dir { fs::path path; std::uint32_t depth; };
         std::vector<Dir> stack;
-        stack.push_back({root.native(), 0});
+        stack.push_back({root, 0});
         bool dirLimitWarned = false;
         std::set<std::wstring> visitedLinks;   // ochrona przed cyklami przy followReparsePoints=true
-        const std::size_t rootLen = root.native().size();
-        auto rel = [&](const std::wstring& p) {
-            std::wstring s = p.size() > rootLen ? p.substr(rootLen) : std::wstring();
-            while (!s.empty() && s.front() == L'\\') s.erase(s.begin());
+        const std::wstring rootStr = root.wstring();
+        const std::size_t rootLen = rootStr.size();
+        auto rel = [&](const fs::path& p) {
+            const std::wstring ps = p.wstring();
+            std::wstring s = ps.size() > rootLen ? ps.substr(rootLen) : std::wstring();
+            while (!s.empty() && (s.front() == L'\\' || s.front() == L'/')) s.erase(s.begin());
             return fsutil::wideToUtf8(s.empty() ? L"." : s);
         };
 
@@ -123,8 +133,10 @@ struct ScanJob::Impl {
             Dir dir = std::move(stack.back());
             stack.pop_back();
 
+#if defined(_WIN32)
             WIN32_FIND_DATAW fd{};
-            const std::wstring extDir = toExtended(dir.path);
+            const std::wstring dirW = dir.path.native();
+            const std::wstring extDir = toExtended(dirW);
             const std::wstring pattern = extDir + (!extDir.empty() && extDir.back() == L'\\' ? L"*" : L"\\*");
             HANDLE h = ::FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch,
                                           nullptr, FIND_FIRST_EX_LARGE_FETCH);
@@ -142,7 +154,7 @@ struct ScanJob::Impl {
                 if (cancel.isCancelled()) { ::FindClose(h); return; }
                 const std::wstring name = fd.cFileName;
                 if (name == L"." || name == L"..") continue;
-                const std::wstring full = dir.path + (dir.path.back() == L'\\' ? L"" : L"\\") + name;
+                const fs::path full = fs::path(dirW + (!dirW.empty() && dirW.back() == L'\\' ? L"" : L"\\") + name);
                 const bool isDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
 
                 // Nazwy, ktorych Win32 nie traktuje doslownie (CON, NUL, koncowa kropka/spacja): pomijamy.
@@ -165,8 +177,8 @@ struct ScanJob::Impl {
                     }
                     if (isLinkReparse(fd)) {   // tylko przy follow=true
                         fs::path canon;
-                        if (!fsutil::weaklyResolve(fs::path(full).lexically_normal(), canon) ||
-                            !visitedLinks.insert(lowerKey(canon.native())).second) {
+                        if (!fsutil::weaklyResolve(full.lexically_normal(), canon) ||
+                            !visitedLinks.insert(lowerKey(canon.wstring())).second) {
                             warn(r, WarningCode::ReparsePointSkipped, "link cycle or unresolved link skipped: " + rel(full));
                             continue;
                         }
@@ -187,7 +199,7 @@ struct ScanJob::Impl {
                     return;
                 }
                 FoundFile ff;
-                ff.path = fs::path(full);
+                ff.path = full;
                 ff.sizeBytes = (static_cast<std::uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
                 ff.attributes = fd.dwFileAttributes;
                 if (isCloudPlaceholder(ff.attributes))
@@ -196,6 +208,64 @@ struct ScanJob::Impl {
                 filesFound.store(r.files.size(), std::memory_order_relaxed);
             } while (::FindNextFileW(h, &fd));
             ::FindClose(h);
+#else
+            std::error_code ec;
+            fs::directory_iterator it(dir.path, fs::directory_options::skip_permission_denied, ec);
+            if (ec) {
+                warn(r, WarningCode::Other, "cannot list directory: " + rel(dir.path) + " (" + ec.message() + ")");
+                continue;
+            }
+            ++r.directoriesVisited;
+            dirsVisited.store(r.directoriesVisited, std::memory_order_relaxed);
+
+            std::vector<Dir> subdirs;
+            for (const fs::directory_iterator end; !ec && it != end; it.increment(ec)) {
+                if (cancel.isCancelled()) return;
+                const fs::path full = it->path();
+                const std::wstring name = full.filename().wstring();
+                std::error_code tec;
+                const bool isLink = it->is_symlink(tec);
+                if (!options.followReparsePoints && isLink) {
+                    ++r.reparsePointsSkipped;
+                    continue;
+                }
+                const bool isDir = it->is_directory(tec) && !tec;
+                if (isDir) {
+                    if (!options.recursive) continue;
+                    if (dir.depth >= options.maxDepth) {
+                        if (!r.truncatedByMaxDepth) warn(r, WarningCode::LimitReached, "maximum scan depth reached");
+                        r.truncatedByMaxDepth = true;
+                        continue;
+                    }
+                    if (isLink) {
+                        fs::path canon;
+                        if (!fsutil::weaklyResolve(full.lexically_normal(), canon) ||
+                            !visitedLinks.insert(lowerKey(canon.wstring())).second) {
+                            continue;
+                        }
+                    }
+                    if (stack.size() + subdirs.size() >= kMaxPendingDirs) {
+                        if (!dirLimitWarned) warn(r, WarningCode::LimitReached, "too many pending directories; some skipped");
+                        dirLimitWarned = true;
+                        continue;
+                    }
+                    subdirs.push_back({full, dir.depth + 1});
+                    continue;
+                }
+                if (!matches(name)) continue;
+                if (r.files.size() >= options.maxFiles) {
+                    r.truncatedByMaxFiles = true;
+                    warn(r, WarningCode::LimitReached, "maximum file count reached");
+                    return;
+                }
+                FoundFile ff;
+                ff.path = full;
+                ff.sizeBytes = it->file_size(tec);
+                if (tec) ff.sizeBytes = 0;
+                r.files.push_back(std::move(ff));
+                filesFound.store(r.files.size(), std::memory_order_relaxed);
+            }
+#endif
 
             // Odwrocona kolejnosc na stosie => odwiedzanie mniej wiecej alfabetyczne; wynik i tak sortowany.
             for (auto it = subdirs.rbegin(); it != subdirs.rend(); ++it) stack.push_back(std::move(*it));

@@ -1,0 +1,326 @@
+// vgmplay - Android entry point: SDL3 + Dear ImGui (OpenGL ES 3.0) + AppController.
+#include "app_controller.h"
+
+#include "vgmplay_ui/file_browser.h"
+#include "vgmplay_ui/nav_input.h"
+#include "vgmplay_ui/player_screen.h"
+#include "vgmplay_ui/strings.h"
+#include "vgmplay_ui/theme.h"
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <GLES3/gl3.h>
+#include <imgui.h>
+#include <imgui_impl_opengl3.h>
+#include <imgui_impl_sdl3.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+
+std::vector<std::uint8_t> loadAssetFile(const char* assetPath)
+{
+    SDL_IOStream* io = SDL_IOFromFile(assetPath, "rb");
+    if (!io) return {};
+    const Sint64 sz = SDL_GetIOSize(io);
+    if (sz <= 0 || sz > 32 * 1024 * 1024) {
+        SDL_CloseIO(io);
+        return {};
+    }
+    std::vector<std::uint8_t> buf(static_cast<std::size_t>(sz));
+    const std::size_t got = SDL_ReadIO(io, buf.data(), buf.size());
+    SDL_CloseIO(io);
+    buf.resize(got);
+    return buf;
+}
+
+struct CoverArtCacheGl {
+    GLuint tex = 0;
+    int width = 0;
+    int height = 0;
+    std::filesystem::path lastDir;
+    bool hasDir = false;
+
+    void reset() noexcept
+    {
+        if (tex != 0) {
+            glDeleteTextures(1, &tex);
+            tex = 0;
+        }
+        width = 0;
+        height = 0;
+        lastDir.clear();
+        hasDir = false;
+    }
+
+    static std::filesystem::path findPngInDir(const std::filesystem::path& dir)
+    {
+        std::error_code ec;
+        if (dir.empty() || !std::filesystem::is_directory(dir, ec)) return {};
+        std::vector<std::filesystem::path> pngs;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (ec) break;
+            if (!entry.is_regular_file(ec)) continue;
+            std::string ext = entry.path().extension().string();
+            for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (ext == ".png") {
+                const auto fsz = entry.file_size(ec);
+                if (!ec && fsz > 0 && fsz <= 16u * 1024u * 1024u) pngs.push_back(entry.path());
+            }
+        }
+        if (pngs.empty()) return {};
+        std::sort(pngs.begin(), pngs.end());
+        std::string dirLower = dir.filename().string();
+        for (char& c : dirLower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for (const auto& p : pngs) {
+            std::string stem = p.stem().string();
+            for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (stem == dirLower || stem == "cover" || stem == "folder" || stem == "title" || stem == "front")
+                return p;
+        }
+        return pngs.front();
+    }
+
+    void update(const std::shared_ptr<const vgmplay::loader::LoadedTrack>& track)
+    {
+        const std::filesystem::path dir =
+            (track && !track->path.empty()) ? track->path.parent_path() : std::filesystem::path{};
+        if (hasDir && dir == lastDir) return;
+        hasDir = true;
+        lastDir = dir;
+        if (tex != 0) {
+            glDeleteTextures(1, &tex);
+            tex = 0;
+        }
+        width = 0;
+        height = 0;
+        if (dir.empty()) return;
+        const std::filesystem::path png = findPngInDir(dir);
+        if (png.empty()) return;
+
+        SDL_Surface* raw = SDL_LoadPNG(png.c_str());
+        if (!raw) return;
+        SDL_Surface* rgba = SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32);
+        SDL_DestroySurface(raw);
+        if (!rgba) return;
+
+        if (rgba->w > 0 && rgba->h > 0 && rgba->w <= 4096 && rgba->h <= 4096) {
+            glGenTextures(1, &tex);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, rgba->pitch / 4);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, rgba->w, rgba->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba->pixels);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            width = rgba->w;
+            height = rgba->h;
+        }
+        SDL_DestroySurface(rgba);
+    }
+
+    std::uintptr_t textureId() const noexcept { return static_cast<std::uintptr_t>(tex); }
+};
+
+} // namespace
+
+int main(int /*argc*/, char* /*argv*/[])
+{
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
+        SDL_Log("ChipJuke: SDL_Init failed: %s", SDL_GetError());
+        return 1;
+    }
+
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+
+    SDL_Window* window = SDL_CreateWindow("ChipJuke", 1280, 720,
+                                          SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (!window) {
+        SDL_Log("ChipJuke: SDL_CreateWindow failed: %s", SDL_GetError());
+        SDL_Quit();
+        return 1;
+    }
+
+    SDL_GLContext glCtx = SDL_GL_CreateContext(window);
+    if (!glCtx) {
+        SDL_Log("ChipJuke: SDL_GL_CreateContext failed: %s", SDL_GetError());
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+    SDL_GL_MakeCurrent(window, glCtx);
+    SDL_GL_SetSwapInterval(1);
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_IsTouchScreen;
+
+    std::vector<std::uint8_t> fontBytes = loadAssetFile("fonts/BIZUDGothic-Regular.ttf");
+    vgmplay::ui::installFont(io, fontBytes.empty() ? nullptr : fontBytes.data(),
+                             static_cast<int>(fontBytes.size()));
+
+    float dpiScale = SDL_GetWindowDisplayScale(window);
+    if (!(dpiScale > 0.5f)) dpiScale = 1.0f;
+    vgmplay::ui::applyTheme(dpiScale);
+
+    ImGui_ImplSDL3_InitForOpenGL(window, glCtx);
+    ImGui_ImplOpenGL3_Init("#version 300 es");
+
+    const char* internalPath = SDL_GetAndroidInternalStoragePath();
+    std::filesystem::path dataDir = internalPath ? std::filesystem::path(internalPath) : std::filesystem::path("/data/local/tmp/chipjuke");
+    std::error_code ec;
+    std::filesystem::create_directories(dataDir, ec);
+
+    vgmplay::app::ControllerOptions opts;
+    opts.settingsFile = dataDir / "settings.json";
+    opts.romDir = dataDir;
+
+    auto controller = std::make_unique<vgmplay::app::AppController>(opts);
+    const std::uint32_t wakeEvent = SDL_RegisterEvents(1);
+    controller->setWakeCallback([wakeEvent] {
+        SDL_Event e{};
+        e.type = wakeEvent;
+        SDL_PushEvent(&e);
+    });
+
+    vgmplay::ui::NavInput nav;
+    vgmplay::ui::PlayerScreen screen;
+    CoverArtCacheGl coverArt;
+
+    // Na Androidzie wszystkie okna wyboru plikow/folderow kierujemy do wbudowanej przegladarki plikow.
+    controller->setOpenDialogHandler([&] {
+        screen.openBrowser(vgmplay::ui::BrowserMode::OpenFiles, controller->view());
+    });
+    controller->setDialogHandler([&](vgmplay::app::DialogRequest req) {
+        using DR = vgmplay::app::DialogRequest;
+        using BM = vgmplay::ui::BrowserMode;
+        if (req == DR::AddFolder) screen.openBrowser(BM::AddFolder, controller->view());
+        else if (req == DR::ImportM3u) screen.openBrowser(BM::ImportM3u, controller->view());
+        else if (req == DR::ExportM3u) screen.openBrowser(BM::ExportM3u, controller->view());
+        else if (req == DR::SelectFoldersRoot) screen.openBrowser(BM::SelectFoldersRoot, controller->view());
+    });
+
+    if (!controller->start()) {
+        SDL_Log("ChipJuke: AppController::start failed");
+    }
+
+    const int stripChoice = static_cast<int>(controller->settings().ui.scopeBar);
+    screen.setScopeStrip(stripChoice == 1 ? vgmplay::ui::ScopeStrip::Large
+                         : stripChoice == 2 ? vgmplay::ui::ScopeStrip::Hidden
+                                              : vgmplay::ui::ScopeStrip::Small);
+
+    bool running = true;
+    bool background = false;
+    int settle = 12;
+    std::uint64_t fpsStart = SDL_GetTicks();
+    int fpsFrames = 0;
+    float fps = 0.0f;
+
+    auto handle = [&](SDL_Event& e) {
+        ImGui_ImplSDL3_ProcessEvent(&e);
+        const bool typing = e.type == SDL_EVENT_KEY_DOWN && ImGui::GetIO().WantTextInput;
+        if (!typing) nav.handleEvent(e, SDL_GetTicks());
+        if (typing) { settle = 12; return; }
+        switch (e.type) {
+        case SDL_EVENT_QUIT:
+        case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        case SDL_EVENT_TERMINATING:
+            running = false;
+            break;
+        case SDL_EVENT_WILL_ENTER_BACKGROUND:
+        case SDL_EVENT_WINDOW_MINIMIZED:
+            background = true;
+            break;
+        case SDL_EVENT_DID_ENTER_FOREGROUND:
+        case SDL_EVENT_WINDOW_RESTORED:
+        case SDL_EVENT_WINDOW_SHOWN:
+            background = false;
+            break;
+        case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED: {
+            float sc = SDL_GetWindowDisplayScale(window);
+            if (sc > 0.5f) vgmplay::ui::applyTheme(sc);
+            break;
+        }
+        default:
+            break;
+        }
+        settle = 12;
+    };
+
+    while (running) {
+        const bool animating = screen.wantsAnimation(controller->view()) || nav.anyHeld() || settle > 0;
+        SDL_Event e;
+        if (background) {
+            if (SDL_WaitEventTimeout(&e, 250)) handle(e);
+        } else if (!animating) {
+            if (SDL_WaitEventTimeout(&e, 200)) handle(e);
+        }
+        while (SDL_PollEvent(&e)) handle(e);
+        if (!running) break;
+
+        controller->pump();
+        if (background) {
+            controller->setChannelScopesVisible(false);
+            continue;
+        }
+
+        const std::uint64_t now = SDL_GetTicks();
+        nav.update(now);
+
+        const bool idle = !(screen.wantsAnimation(controller->view()) || nav.anyHeld() || settle > 0);
+        if (settle > 0) --settle;
+
+        coverArt.update(controller->view().track);
+        controller->setCoverArt(coverArt.textureId(), coverArt.width, coverArt.height);
+
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+        screen.frame(nav, controller->view(), *controller, {fps, idle});
+        ImGui::Render();
+
+        int fbW = 0, fbH = 0;
+        SDL_GetWindowSizeInPixels(window, &fbW, &fbH);
+        glViewport(0, 0, fbW, fbH);
+        const ImVec4& bg = vgmplay::ui::palette().window;
+        glClearColor(bg.x, bg.y, bg.z, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        SDL_GL_SwapWindow(window);
+
+        ++fpsFrames;
+        const std::uint64_t t = SDL_GetTicks();
+        if (t - fpsStart >= 1000) {
+            fps = static_cast<float>(fpsFrames) * 1000.0f / static_cast<float>(t - fpsStart);
+            fpsFrames = 0;
+            fpsStart = t;
+        }
+    }
+
+    controller.reset();
+    coverArt.reset();
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+    SDL_GL_DestroyContext(glCtx);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+}

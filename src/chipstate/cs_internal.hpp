@@ -316,14 +316,23 @@ public:
         for (int c = 0; c < 3; ++c) update(c);
     }
     void write(std::uint8_t reg, std::uint8_t val);
+    [[nodiscard]] std::uint64_t deadline() const;
+    void onDeadline(std::uint64_t when);
 
 private:
+    static constexpr std::uint64_t kPcmWindowTicks = 441;   // ~10 ms: dwie zmiany amplitudy przy wyl. tonie/szumie = PCM
+    static constexpr std::uint64_t kPcmIdleTicks = 1470;    // ~33 ms (2 klatki): cisza konczy nute PCM
+
     void update(int c);
     Host& host_;
     std::size_t base_;
     double clock_;
     std::uint8_t r_[16] = {};
     Tracked tr_[3];
+    std::uint64_t pcmLastWrite_[3] = {kNever, kNever, kNever};
+    std::uint64_t pcmDeadline_[3] = {kNever, kNever, kNever};
+    std::uint8_t pcmLastAmp_[3] = {};
+    bool pcmActive_[3] = {};
 };
 
 } // namespace vgmplay::chipstate::detail

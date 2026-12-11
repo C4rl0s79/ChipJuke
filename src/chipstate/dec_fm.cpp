@@ -204,6 +204,7 @@ public:
         std::uint64_t d = dacDeadline_;
         for (const PcmVoice& v : pcm_)
             if (v.on) d = std::min(d, v.end);
+        if (ssg_) d = std::min(d, ssg_->deadline());
         return d;
     }
     void onDeadline(std::uint64_t when) override
@@ -211,6 +212,7 @@ public:
         if (when >= dacDeadline_) stopDac();
         for (std::size_t i = 0; i < pcm_.size(); ++i)
             if (pcm_[i].on && pcm_[i].end <= when) pcmOff(i);
+        if (ssg_) ssg_->onDeadline(when);
     }
 
 private:

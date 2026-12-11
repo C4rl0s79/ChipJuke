@@ -5,8 +5,20 @@
 // (../settings); to jedyne miejsce ze wspolnym kodem plikowym, zeby nie dublowac WinAPI.
 #pragma once
 
+#if defined(_WIN32)
 #include <windows.h>
 #include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <fstream>
+#include <random>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -23,9 +35,9 @@
 
 #include "vgmplay/core.hpp"
 
-#pragma comment(lib, "bcrypt.lib")
-
 namespace vgmplay::fsutil {
+
+#if defined(_WIN32)
 
 // ---- kodowanie ----
 
@@ -446,6 +458,216 @@ inline bool preserveCorruptCopy(const std::filesystem::path& file, const wchar_t
     }
     return ::CopyFileW(file.c_str(), dst.c_str(), TRUE) != 0;
 }
+
+#else // !_WIN32 (Android / POSIX)
+
+[[nodiscard]] inline std::optional<std::wstring> utf8ToWide(std::string_view s, bool strict = true)
+{
+    std::wstring out;
+    out.reserve(s.size());
+    std::size_t i = 0;
+    const auto cont = [&](std::size_t k) { return k < s.size() && (static_cast<unsigned char>(s[k]) & 0xC0) == 0x80; };
+    while (i < s.size()) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        char32_t cp = 0xFFFD;
+        std::size_t len = 1;
+        bool ok = false;
+        if (c < 0x80) { cp = c; ok = true; }
+        else if (c >= 0xC2 && c <= 0xDF && cont(i + 1)) {
+            cp = ((c & 0x1Fu) << 6) | (s[i + 1] & 0x3Fu);
+            len = 2; ok = true;
+        } else if ((c & 0xF0) == 0xE0 && cont(i + 1) && cont(i + 2)) {
+            const char32_t v = ((c & 0x0Fu) << 12) | ((s[i + 1] & 0x3Fu) << 6) | (s[i + 2] & 0x3Fu);
+            if (v >= 0x800 && !(v >= 0xD800 && v <= 0xDFFF)) { cp = v; len = 3; ok = true; }
+        } else if ((c & 0xF8) == 0xF0 && cont(i + 1) && cont(i + 2) && cont(i + 3)) {
+            const char32_t v = ((c & 0x07u) << 18) | ((s[i + 1] & 0x3Fu) << 12) | ((s[i + 2] & 0x3Fu) << 6) | (s[i + 3] & 0x3Fu);
+            if (v >= 0x10000 && v <= 0x10FFFF) { cp = v; len = 4; ok = true; }
+        }
+        if (!ok && strict) return std::nullopt;
+        i += len;
+        out.push_back(static_cast<wchar_t>(cp));
+    }
+    return out;
+}
+
+[[nodiscard]] inline std::optional<std::wstring> acpToWide(std::string_view s) { return utf8ToWide(s, false); }
+
+[[nodiscard]] inline std::string wideToUtf8(std::wstring_view w)
+{
+    std::string out;
+    out.reserve(w.size());
+    for (wchar_t wc : w) {
+        const std::uint32_t cp = static_cast<std::uint32_t>(wc);
+        if (cp < 0x80) out.push_back(static_cast<char>(cp));
+        else if (cp < 0x800) {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+    }
+    return out;
+}
+
+[[nodiscard]] inline std::string wideToAcp(std::wstring_view w) { return wideToUtf8(w); }
+
+[[nodiscard]] inline std::string pathToUtf8(const std::filesystem::path& p) { return p.generic_string(); }
+[[nodiscard]] inline std::filesystem::path pathFromUtf8(std::string_view s) { return std::filesystem::path(s); }
+
+[[nodiscard]] inline std::wstring foldPathKey(std::wstring s)
+{
+    for (wchar_t& c : s) c = static_cast<wchar_t>(std::towupper(c));
+    return s;
+}
+
+[[nodiscard]] inline bool equalsIgnoreCase(std::wstring_view a, std::wstring_view b)
+{
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (std::towlower(a[i]) != std::towlower(b[i])) return false;
+    return true;
+}
+
+[[nodiscard]] inline bool weaklyResolve(const std::filesystem::path& p, std::filesystem::path& out)
+{
+    std::error_code ec;
+    out = std::filesystem::weakly_canonical(p, ec);
+    if (ec) out = p.lexically_normal();
+    return true;
+}
+
+[[nodiscard]] inline Result<std::string> readFileLimited(const std::filesystem::path& file, std::uint64_t maxBytes)
+{
+    struct stat st{};
+    if (::stat(file.c_str(), &st) != 0) {
+        const int e = errno;
+        return makeError(e == ENOENT ? ErrorCode::NotFound : (e == EACCES ? ErrorCode::AccessDenied : ErrorCode::Io),
+                         std::string("cannot open file (errno ") + std::to_string(e) + ")");
+    }
+    if (!S_ISREG(st.st_mode)) return makeError(ErrorCode::Io, "not a regular file");
+    if (st.st_size < 0 || static_cast<std::uint64_t>(st.st_size) > maxBytes)
+        return makeError(ErrorCode::TooLarge, "file exceeds size limit");
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return makeError(ErrorCode::Io, "cannot open file");
+    std::string data;
+    try {
+        data.resize(static_cast<std::size_t>(st.st_size));
+    } catch (const std::bad_alloc&) {
+        return makeError(ErrorCode::OutOfMemory, "out of memory reading file");
+    }
+    if (!data.empty()) {
+        in.read(data.data(), static_cast<std::streamsize>(data.size()));
+        data.resize(static_cast<std::size_t>(in.gcount()));
+    }
+    return data;
+}
+
+[[nodiscard]] inline std::string randomHex32Utf8()
+{
+    std::random_device rd;
+    static const char kHex[] = "0123456789abcdef";
+    std::string s;
+    s.reserve(32);
+    for (int i = 0; i < 4; ++i) {
+        const std::uint32_t v = rd();
+        for (int b = 0; b < 4; ++b) {
+            const unsigned char c = static_cast<unsigned char>((v >> (b * 8)) & 0xFFu);
+            s.push_back(kHex[c >> 4]);
+            s.push_back(kHex[c & 15]);
+        }
+    }
+    return s;
+}
+
+[[nodiscard]] inline std::wstring randomHex32()
+{
+    const std::string h = randomHex32Utf8();
+    return std::wstring(h.begin(), h.end());
+}
+
+inline int cleanupOrphanTemps(const std::filesystem::path&, std::uint64_t = 3600) noexcept { return 0; }
+
+[[nodiscard]] inline Result<void> atomicWriteFile(const std::filesystem::path& file, std::string_view data)
+{
+    std::error_code ec;
+    const std::filesystem::path dir = file.parent_path();
+    if (!dir.empty()) {
+        std::filesystem::create_directories(dir, ec);
+        if (ec) return makeError(ErrorCode::Io, "cannot create directory: " + ec.message());
+    }
+    std::filesystem::path tmp = file;
+    tmp += ".tmp" + randomHex32Utf8();
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return makeError(ErrorCode::Io, "cannot create temporary file");
+        if (!data.empty()) out.write(data.data(), static_cast<std::streamsize>(data.size()));
+        out.flush();
+        if (!out.good()) {
+            out.close();
+            std::filesystem::remove(tmp, ec);
+            return makeError(ErrorCode::Io, "write failed");
+        }
+    }
+    std::filesystem::rename(tmp, file, ec);
+    if (ec) {
+        std::filesystem::remove(tmp, ec);
+        return makeError(ErrorCode::Io, "cannot replace target file");
+    }
+    return Result<void>{};
+}
+
+[[nodiscard]] inline Result<std::filesystem::path> createFileExclusive(const std::filesystem::path& wanted,
+                                                                       std::string_view data, int maxTries = 999)
+{
+    const std::filesystem::path dir = wanted.parent_path();
+    const std::string stem = wanted.stem().string();
+    const std::string ext = wanted.extension().string();
+    for (int n = 1; n <= maxTries; ++n) {
+        const std::filesystem::path cand = n == 1 ? wanted : dir / (stem + " (" + std::to_string(n) + ")" + ext);
+        const int fd = ::open(cand.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
+        if (fd < 0) {
+            if (errno == EEXIST) continue;
+            return makeError(ErrorCode::Io, "cannot create target file");
+        }
+        std::size_t put = 0;
+        bool ok = true;
+        while (put < data.size()) {
+            const ssize_t w = ::write(fd, data.data() + put, data.size() - put);
+            if (w <= 0) { ok = false; break; }
+            put += static_cast<std::size_t>(w);
+        }
+        ::close(fd);
+        if (!ok) {
+            std::error_code ec;
+            std::filesystem::remove(cand, ec);
+            return makeError(ErrorCode::Io, "write failed");
+        }
+        return cand;
+    }
+    return makeError(ErrorCode::Io, "no free file name");
+}
+
+inline bool preserveCorruptCopy(const std::filesystem::path& file, const wchar_t* suffix) noexcept
+{
+    try {
+        std::filesystem::path dst = file;
+        dst += wideToUtf8(suffix ? suffix : L".bak");
+        std::error_code ec;
+        std::filesystem::remove(dst, ec);
+        return std::filesystem::copy_file(file, dst, std::filesystem::copy_options::overwrite_existing, ec);
+    } catch (...) {
+        return false;
+    }
+}
+
+#endif // _WIN32
 
 // ---- walidacja nazw i sciezek (wspolna dla M3U, JSON, skanu) ----
 

@@ -28,8 +28,8 @@ option(VGMPLAY_BUILD_TESTS "Buduj testy jednostkowe/integracyjne (doctest)" ${_v
 option(VGMPLAY_BUILD_FUZZ  "Buduj cele fuzzingu (libFuzzer; clang-cl)" OFF)
 option(VGMPLAY_WARNINGS_AS_ERRORS "Traktuj ostrzezenia kodu vgmplay jako bledy (/WX)" OFF)
 
-if(NOT WIN32)
-    message(WARNING "vgmplay celuje wylacznie w Windows (SDL3 + D3D11); inne platformy nie sa wspierane.")
+if(NOT WIN32 AND NOT ANDROID)
+    message(WARNING "vgmplay celuje w Windows (SDL3 + D3D11) oraz Android (SDL3 + OpenGL ES 3); inne platformy nie sa oficjalnie wspierane.")
 endif()
 
 # /utf-8 globalnie (rowniez dla libvgm: zrodla maja znaki spoza ASCII w komentarzach).
@@ -53,9 +53,11 @@ if(MSVC)
         target_compile_options(vgmplay_options INTERFACE /WX)
     endif()
 endif()
-target_compile_definitions(vgmplay_options INTERFACE
-    UNICODE _UNICODE
-    WIN32_LEAN_AND_MEAN NOMINMAX)
+if(WIN32)
+    target_compile_definitions(vgmplay_options INTERFACE
+        UNICODE _UNICODE
+        WIN32_LEAN_AND_MEAN NOMINMAX)
+endif()
 
 # ---------------------------------------------------------------------------
 # Wersja. Generuje <build>/generated/vgmplay/version.hpp (C++: kVersion, kGitCommit, ...)
@@ -176,12 +178,18 @@ vgmplay_libvgm_opt(USE_SANITIZERS OFF)   # jego modul Sanitizers jest nastawiony
 vgmplay_libvgm_opt(REALLY_NEED_CXX14 OFF) # wylacza rdzen ymfm (YM2414/OPZ); patrz audyt
 set(LIBRARY_TYPE "STATIC" CACHE STRING "libvgm (ustawione przez vgmplay)" FORCE)
 
-# -- utils: zlib z vcpkg, kodowanie znakow przez WinAPI (bez iconv) --
+# -- utils: zlib z vcpkg, kodowanie znakow przez WinAPI na Windows (bez iconv) --
 vgmplay_libvgm_opt(UTIL_LOADERS ON)
 vgmplay_libvgm_opt(UTIL_THREADING ON)
-vgmplay_libvgm_opt(UTIL_CHARSET_CONV ON)
-vgmplay_libvgm_opt(UTIL_CHARCNV_ICONV OFF)
-vgmplay_libvgm_opt(UTIL_CHARCNV_WINAPI ON)
+if(WIN32)
+    vgmplay_libvgm_opt(UTIL_CHARSET_CONV ON)
+    vgmplay_libvgm_opt(UTIL_CHARCNV_ICONV OFF)
+    vgmplay_libvgm_opt(UTIL_CHARCNV_WINAPI ON)
+else()
+    vgmplay_libvgm_opt(UTIL_CHARSET_CONV OFF)
+    vgmplay_libvgm_opt(UTIL_CHARCNV_ICONV OFF)
+    vgmplay_libvgm_opt(UTIL_CHARCNV_WINAPI OFF)
+endif()
 # Pod MSVC libvgm domyslnie wskazuje WLASNE, dolaczone zlib.lib (32-bit, zlib 1.2.11)
 # i libiconv.lib przez ZLIB_ROOT / Iconv_*. Zerujemy je w cache, zeby find_package(ZLIB)
 # uzylo zlib z vcpkg (ich set(... CACHE ...) nie nadpisze juz istniejacych wartosci).
@@ -320,7 +328,9 @@ foreach(_m IN LISTS VGMPLAY_MODULES)
 endforeach()
 
 # Narzedzie offline: render VGM do WAV tym samym dekoderem co silnik (tools/vgmrender).
-add_subdirectory(tools/vgmrender)
+if(NOT ANDROID)
+    add_subdirectory(tools/vgmrender)
+endif()
 
 if(VGMPLAY_BUILD_TESTS)
     enable_testing()

@@ -154,6 +154,20 @@ void PlayerScreen::loadQuickFolders(const std::filesystem::path& dir, const Play
             lbl += ":\\";
             quickItems_.push_back({lbl, std::filesystem::path(root), QuickItemKind::Drive, true, false});
         }
+#elif defined(__ANDROID__)
+        static constexpr const char* kAndroidRoots[] = {
+            "/storage/emulated/0/Music",
+            "/storage/emulated/0/Download",
+            "/storage/emulated/0",
+        };
+        for (const char* rootPath : kAndroidRoots) {
+            std::error_code ec;
+            const std::filesystem::path p(rootPath);
+            if (std::filesystem::is_directory(p, ec)) {
+                const DirProbe dp = probeDir(p);
+                quickItems_.push_back({rootPath, p, QuickItemKind::Drive, dp.hasSubdirs, dp.hasMusic});
+            }
+        }
 #endif
         return;
     }
@@ -784,7 +798,7 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
         }
     }
 
-    // W ukladzie Compact (gorny pas): [Foldery ~24%] | [Utwory z katalogu ~37%] | [Wlasciwa playlista ~39%].
+    // W ukladzie Compact (gorny pas): [Foldery ~36%] | [Utwory z katalogu ~32%] | [Wlasciwa playlista ~32%].
     // W ukladzie Classic: zakladki [Katalog] | [Playlista].
     const bool sideBySide = compact && w >= baseLh * 24.0f;
     const bool hasLists = pl != nullptr;
@@ -799,8 +813,8 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
     if (sideBySide) {
         const float innerX = wp.x + 3.0f * dpi;
         const float innerW = std::max(1.0f, w - 6.0f * dpi);
-        const float foldersW = std::floor(innerW * 0.24f);
-        const float folderTracksW = std::floor(innerW * 0.37f);
+        const float foldersW = std::floor(innerW * 0.36f);
+        const float folderTracksW = std::floor(innerW * 0.32f);
         const float plColX = innerX + foldersW + folderTracksW + 6.0f * dpi;
         const float plColW = std::max(1.0f, (wp.x + w - 3.0f * dpi) - plColX);
 

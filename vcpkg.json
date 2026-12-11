@@ -11,7 +11,14 @@
       "name": "imgui",
       "features": [
         "sdl3-binding",
-        "dx11-binding"
+        {
+          "name": "dx11-binding",
+          "platform": "windows"
+        },
+        {
+          "name": "opengl3-binding",
+          "platform": "android"
+        }
       ]
     },
     "miniaudio",

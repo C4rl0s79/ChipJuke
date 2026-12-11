@@ -5,6 +5,7 @@
 
 #include "screen_util.h"
 #include "vgmplay_ui/channel_mix.h"
+#include "vgmplay_ui/channel_widgets.h"
 #include "vgmplay_ui/layout_config.h"
 #include "vgmplay_ui/pattern_view.h"
 #include "vgmplay_ui/strings.h"
@@ -22,6 +23,8 @@ namespace vgmplay::ui {
 namespace {
 
 using namespace detail;
+
+constexpr std::size_t kChannelScopeFrames = 768;
 
 constexpr ImVec4 rgb(unsigned hex, float a = 1.0f)
 {
@@ -281,10 +284,33 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
     kGrid_.reg(1, 0);
     kGrid_.end();
 
-    // Tlo obszaru Piano Roll (gleboka czern jak w motywie RetroBeat).
+    // Tlo obszaru Piano Roll (gleboka czern + opcjonalny obrazek PNG gry na cala szerokosc).
+    const ImVec2 bgA(areaX - 2.0f * dpi, areaY - 2.0f * dpi);
+    const ImVec2 bgB(areaX + rawAreaW + 2.0f * dpi, areaY + areaH + 2.0f * dpi);
     const ImVec4 bgCol = rgb(0x090B10);
-    dl->AddRectFilled(ImVec2(areaX - 2.0f * dpi, areaY - 2.0f * dpi),
-                      ImVec2(areaX + rawAreaW + 2.0f * dpi, areaY + areaH + 2.0f * dpi), col32(bgCol));
+    dl->AddRectFilled(bgA, bgB, col32(bgCol));
+    const bool hasCover = (view.coverTexture != 0 && view.coverWidth > 0 && view.coverHeight > 0);
+    if (hasCover) {
+        const float bw = std::max(1.0f, bgB.x - bgA.x);
+        const float bh = std::max(1.0f, bgB.y - bgA.y);
+        const float imgAspect = static_cast<float>(view.coverWidth) / static_cast<float>(view.coverHeight);
+        const float boxAspect = bw / bh;
+        ImVec2 uv0(0.0f, 0.0f), uv1(1.0f, 1.0f);
+        if (imgAspect > boxAspect) {
+            // Obrazek szerszy niz okno: przytnij boki (cover fill).
+            const float visU = boxAspect / imgAspect;
+            uv0.x = 0.5f * (1.0f - visU);
+            uv1.x = 1.0f - uv0.x;
+        } else {
+            // Obrazek wyzszy niz okno: pelna szerokosc, wycentrowane pionowo.
+            const float visV = imgAspect / boxAspect;
+            uv0.y = 0.5f * (1.0f - visV);
+            uv1.y = 1.0f - uv0.y;
+        }
+        dl->AddImage(static_cast<ImTextureID>(view.coverTexture), bgA, bgB, uv0, uv1, IM_COL32(255, 255, 255, 92));
+        // Delikatna ciemna mgielka dla czytelnego kontrastu nut.
+        dl->AddRectFilled(bgA, bgB, col32(rgb(0x090B10, 0.35f)));
+    }
 
     // Parametry osi czasu (okno widocznych nut w wierszach wzorca).
     const float curF = static_cast<float>(cur) + rowFrac;
@@ -307,6 +333,16 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
     dl->PushClipRect(ImVec2(areaX, areaY), ImVec2(areaX + rawAreaW - sbW, areaY + areaH), true);
 
     const bool playing = view.transport.state == engine::TransportState::Playing;
+    const bool showScopes = (strip_ != ScopeStrip::Hidden);
+    if (showScopes && (gainTrack_ != view.track.get() || autoGain_.size() != static_cast<std::size_t>(nch))) {
+        autoGain_.assign(static_cast<std::size_t>(nch), ScopeAutoGain{});
+        gainTrack_ = view.track.get();
+    }
+    const float dt = std::clamp(io.DeltaTime, 0.0f, 0.1f);
+    const ChannelScopeBuffer* cs = showScopes ? view.channelScopes : nullptr;
+    const bool epochOk = cs && cs->epoch() == view.transport.epoch &&
+                         view.transport.state != engine::TransportState::Idle &&
+                         view.transport.state != engine::TransportState::Failed;
 
     for (int col = 0; col < grid.columns; ++col) {
         const int chBegin = (col == 0) ? 0 : grid.leftCount;
@@ -387,9 +423,45 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
                 }
             }
 
-            // Tekst wewnatrz karty: nazwa kanalu + podtytul (fala/typ) + znacznik M/S.
+            // Tekst wewnatrz karty: nazwa kanalu + podtytul (fala/typ) + znacznik M/S + opcjonalny oscyloskop.
             const float textPadX = 8.0f * dpi;
-            const float textPadY = std::clamp(grid.laneH * 0.14f, 4.0f * dpi, 10.0f * dpi);
+            const float textPadY = showScopes
+                                       ? std::clamp(grid.laneH * 0.10f, 3.0f * dpi, 7.0f * dpi)
+                                       : std::clamp(grid.laneH * 0.14f, 4.0f * dpi, 10.0f * dpi);
+            const bool showSub = showScopes ? (grid.laneH >= lh * 3.1f + textPadY * 2.0f)
+                                            : (grid.laneH >= lh * 2.1f + textPadY * 2.0f);
+
+            if (showScopes) {
+                const bool dedicatedWell = (grid.laneH >= lh * 2.2f + textPadY * 2.0f);
+                const float scopeTop = dedicatedWell
+                                           ? (cardA.y + textPadY + (showSub ? (lh * 2.0f + 3.0f * dpi) : (lh + 2.0f * dpi)))
+                                           : (cardA.y + 3.0f * dpi);
+                const ImVec2 wa(cardA.x + 5.0f * dpi, scopeTop);
+                const ImVec2 wb(cardB.x - 5.0f * dpi, cardB.y - 4.0f * dpi);
+                if (wb.x - wa.x >= 8.0f && wb.y - wa.y >= 6.0f) {
+                    if (dedicatedWell) {
+                        dl->AddRectFilled(wa, wb, col32(rgb(0x090B10, 0.48f)), 3.0f * dpi);
+                    }
+                    const ImVec2 waveA(wa.x + dpi, wa.y + dpi);
+                    const ImVec2 waveB(wb.x - dpi, wb.y - dpi);
+                    const bool live = epochOk && cs->live(ref.deviceIdx, ref.channelIdx);
+                    const bool haveWave = live && cs->extract(ref.deviceIdx, ref.channelIdx,
+                                                              view.transport.audibleFrame, kChannelScopeFrames, wave_);
+                    const ImVec4 waveCol = muted ? withAlpha(baseCol, 0.28f)
+                                                 : (activeCard ? rgb(0xFFFFFF, dedicatedWell ? 0.92f : 0.45f)
+                                                               : withAlpha(mixColor(baseCol, rgb(0xFFFFFF), 0.35f),
+                                                                           dedicatedWell ? 0.85f : 0.45f));
+                    if (haveWave) {
+                        float winPeak = 0.0f;
+                        for (const float v : wave_) winPeak = std::max(winPeak, std::fabs(v));
+                        const float gain = autoGain_[static_cast<std::size_t>(ch)].update(winPeak, dt);
+                        drawWave(dl, waveA, waveB, wave_, gain, waveCol, wavePts_);
+                    } else {
+                        drawWave(dl, waveA, waveB, {}, 1.0f, withAlpha(waveCol, 0.4f), wavePts_);
+                    }
+                }
+            }
+
             const ImVec4 titleCol = muted ? rgb(0x707888)
                                           : (activeCard ? rgb(0xFFFFFF) : rgb(0xA0A6B4));
             const ImVec4 subCol = muted ? rgb(0x525866)
@@ -398,7 +470,7 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
             const float badgeReserve = (userMuted || soloed) ? (20.0f * dpi) : 0.0f;
             clippedText(dl, cardA.x + textPadX, cardB.x - textPadX - badgeReserve, cardA.y + textPadY,
                         col32(titleCol), chName.c_str());
-            if (grid.laneH >= lh * 2.1f + textPadY * 2.0f) {
+            if (showSub) {
                 clippedText(dl, cardA.x + textPadX, cardB.x - textPadX, cardA.y + textPadY + lh + 2.0f * dpi,
                             col32(subCol), subName.c_str());
             }
@@ -415,7 +487,8 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
             // ---- 2. Poziomy tor nut (Piano Roll lane) ----
             const ImVec2 laneA(laneX0, ry);
             const ImVec2 laneB(laneX1, ry1);
-            const ImVec4 laneBg = mixColor(rgb(0x101218), baseCol, muted ? 0.04f : (activeCard ? 0.22f : 0.12f));
+            ImVec4 laneBg = mixColor(rgb(0x101218), baseCol, muted ? 0.04f : (activeCard ? 0.22f : 0.12f));
+            if (hasCover) laneBg.w = muted ? 0.48f : (activeCard ? 0.62f : 0.54f);
             dl->AddRectFilled(laneA, laneB, col32(laneBg), 2.0f * dpi);
             // Subtelna gorne obramowanie w kolorze kanalu (jak na zrzucie RetroBeat).
             dl->AddLine(ImVec2(laneX0, ry + 0.5f), ImVec2(laneX1, ry + 0.5f),

@@ -456,12 +456,21 @@ bool isDirectoryWritable(const std::filesystem::path& dir)
     static std::atomic<std::uint32_t> counter{0};
     std::filesystem::path probe = dir / (L".vgmplay-write-test-" + std::to_wstring(::GetCurrentProcessId()) + L"-" +
                                          std::to_wstring(counter.fetch_add(1)) + L".tmp");
+#if defined(_WIN32)
     // DELETE jest wymagane przez FILE_FLAG_DELETE_ON_CLOSE (bez niego folder zapisywalny moglby byc uznany za niezapisywalny).
     HANDLE h = ::CreateFileW(probe.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
                              FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     ::CloseHandle(h);
     return true;
+#else
+    std::ofstream out(probe, std::ios::binary | std::ios::trunc);
+    if (!out.good()) return false;
+    out.close();
+    std::error_code ec;
+    std::filesystem::remove(probe, ec);
+    return true;
+#endif
 }
 
 bool migrateLegacyAppDataDir(const std::filesystem::path& appDataDir)

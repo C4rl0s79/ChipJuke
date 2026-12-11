@@ -13,7 +13,12 @@
 #define MA_NO_NODE_GRAPH
 #define MA_NO_ENGINE
 #define MA_ENABLE_ONLY_SPECIFIC_BACKENDS
+#if defined(__ANDROID__)
+#define MA_ENABLE_AAUDIO
+#define MA_ENABLE_OPENSL
+#elif defined(_WIN32)
 #define MA_ENABLE_WASAPI
+#endif
 #define MA_ENABLE_NULL
 #define MINIAUDIO_IMPLEMENTATION
 #if defined(_MSC_VER)
@@ -51,6 +56,7 @@ void appendUtf8(std::string& out, std::uint32_t cp)
 std::string encodeDeviceId(ma_backend backend, const ma_device_id& id)
 {
     std::string out;
+#if defined(_WIN32)
     if (backend == ma_backend_wasapi) {
         const wchar_t* w = id.wasapi;
         constexpr std::size_t kMax = sizeof(id.wasapi) / sizeof(id.wasapi[0]);
@@ -67,6 +73,9 @@ std::string encodeDeviceId(ma_backend backend, const ma_device_id& id)
         }
         return out;
     }
+#else
+    (void)backend;
+#endif
     static const char* hex = "0123456789abcdef";
     const auto* b = reinterpret_cast<const unsigned char*>(&id);
     for (std::size_t i = 0; i < sizeof(id); ++i) {
@@ -91,7 +100,12 @@ std::string sanitizeName(const char* s)
 
 ma_backend toMaBackend(Config::Backend b)
 {
-    return b == Config::Backend::Null ? ma_backend_null : ma_backend_wasapi;
+    if (b == Config::Backend::Null) return ma_backend_null;
+#if defined(__ANDROID__)
+    return ma_backend_aaudio;
+#else
+    return ma_backend_wasapi;
+#endif
 }
 
 struct EnumeratedDevice {
@@ -265,7 +279,9 @@ Result<DeviceInfo> AudioOut::open(const Config& config)
     dc.dataCallback = &Impl::dataCallback;
     dc.notificationCallback = &Impl::notificationCallback;
     dc.pUserData = &d;
+#if defined(_WIN32)
     dc.wasapi.usage = ma_wasapi_usage_pro_audio;
+#endif
 
     res = ma_device_init(&d.context, &dc, &d.device);
     if (res != MA_SUCCESS && useChosen) {

@@ -506,7 +506,11 @@ void PlayerScreen::apply(const NavEvent& ev, Panel focus, const PlayerView& view
 
 void PlayerScreen::cycleStrip(const PlayerView& view, PlayerActions& actions)
 {
-    cycleStrip();
+    if (isPianoRollLayout(view)) {
+        strip_ = (strip_ == ScopeStrip::Hidden) ? ScopeStrip::Large : ScopeStrip::Hidden;
+    } else {
+        cycleStrip();
+    }
     if (!view.settings) return;
     settings::Settings s = *view.settings;
     s.ui.scopeBar = static_cast<settings::ScopeBar>(strip_);
@@ -551,7 +555,7 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
     updateMeters(view, std::clamp(io.DeltaTime, 0.0f, 0.1f));
     const bool pianoRoll = isPianoRollLayout(view);
     if (pianoRoll && nav.focus() == Panel::Info) nav.setFocus(Panel::Tracker);
-    actions.setChannelScopesVisible(view.hasTrack() && (pianoRoll || strip_ != ScopeStrip::Hidden)); // pasek oscyloskopow i VU kanalow
+    actions.setChannelScopesVisible(view.hasTrack() && strip_ != ScopeStrip::Hidden); // pasek oscyloskopow i VU kanalow
     const float W = io.DisplaySize.x;
     const float H = io.DisplaySize.y;
     const float lh = ImGui::GetTextLineHeight();
@@ -692,10 +696,56 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
     const ImVec2 wp = ImGui::GetWindowPos();
     const ImGuiIO& io = ImGui::GetIO();
 
+    float classicHintRight = wp.x + w - 8.0f * dpi;
+    if (!compact && view.settings) {
+        // Szybki przelacznik ukladu/motywu w pasku tytulu (tryb Classic): Klasyczny | Kompakt | Piano Roll.
+        struct LayoutItem { settings::UiLayout layout; Str label; };
+        constexpr LayoutItem kLayouts[] = {
+            {settings::UiLayout::Classic, Str::LayoutShortClassic},
+            {settings::UiLayout::Compact, Str::LayoutShortCompact},
+            {settings::UiLayout::PianoRoll, Str::LayoutShortPianoRoll},
+        };
+        constexpr int kLayoutCount = static_cast<int>(sizeof(kLayouts) / sizeof(kLayouts[0]));
+        const float padL = 5.0f * dpi;
+        const float btnGap = 3.0f * dpi;
+        float totalW = 0.0f;
+        float widths[kLayoutCount] = {};
+        for (int i = 0; i < kLayoutCount; ++i) {
+            widths[i] = ImGui::CalcTextSize(tr(kLayouts[i].label)).x + 2.0f * padL;
+            totalW += widths[i] + (i > 0 ? btnGap : 0.0f);
+        }
+        const float titleW = ImGui::CalcTextSize(tr(Str::PanelTransport)).x + 14.0f * dpi;
+        if (titleW + totalW < w) {
+            float lx = wp.x + w - totalW - 4.0f * dpi;
+            classicHintRight = lx - 10.0f * dpi;
+            for (int i = 0; i < kLayoutCount; ++i) {
+                const ImVec2 la(lx, wp.y + dpi), lb(lx + widths[i], wp.y + bar - dpi);
+                const bool active = view.settings->ui.layout == kLayouts[i].layout;
+                const bool hover = ImGui::IsMouseHoveringRect(la, lb);
+                dl->AddRectFilled(la, lb, col32(active ? withAlpha(p.accent, 0.25f) : (hover ? p.gridBeat : p.panel)));
+                dl->AddRect(la, lb, col32(active ? p.accent : (hover ? p.focusBorder : p.border)));
+                dl->AddText(ImVec2(la.x + padL, wp.y + 2.0f * dpi),
+                            col32(active ? p.accent : (hover ? p.text : p.textDim)), tr(kLayouts[i].label));
+                if (hover) {
+                    ImGui::SetTooltip("%s", tr(Str::SetLayout));
+                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !active) {
+                        settings::Settings s = *view.settings;
+                        s.ui.layout = kLayouts[i].layout;
+                        if (s.ui.layout == settings::UiLayout::PianoRoll)
+                            s.ui.masterScopeView = settings::MasterScopeView::RainbowEq;
+                        actions.applySettings(s);
+                    }
+                }
+                lx += widths[i] + btnGap;
+            }
+        }
+    }
     if (focused) {
         const char* hint = tr(Str::HintTransport);
         const float hw = ImGui::CalcTextSize(hint).x;
-        if (hw + lh * 12.0f < w) dl->AddText(ImVec2(wp.x + w - hw - 8.0f * dpi, wp.y + 2.0f * dpi), col32(p.textDim), hint);
+        const float titleW = ImGui::CalcTextSize(tr(Str::PanelTransport)).x + 16.0f * dpi;
+        if (wp.x + titleW + hw < classicHintRight)
+            dl->AddText(ImVec2(classicHintRight - hw, wp.y + 2.0f * dpi), col32(p.textDim), hint);
     }
 
     const TransportState st = view.transport.state;
@@ -855,9 +905,13 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
         const float smallLh = lh * 0.88f;
         const float qBtnH = std::clamp(lh * 1.28f, lh + 2.0f * dpi, lh * 1.6f);
         const float qBtnY = areaY1 - qBtnH;
+        const float qRowGap = 3.0f * dpi;
+        const float layoutRowY = qBtnY - qBtnH - qRowGap;
 
         const float belowBtnsY = by + bs + 3.0f * dpi;
-        if (belowBtnsY + smallLh <= qBtnY) {
+        const bool showLayoutRow = view.settings && (layoutRowY >= belowBtnsY + smallLh + 2.0f * dpi);
+        const float metaBottomY = showLayoutRow ? layoutRowY : qBtnY;
+        if (belowBtnsY + smallLh <= metaBottomY) {
             // Czas + skrot metadanych pod przyciskami transportu.
             std::string meta1, meta2;
             if (view.hasTrack()) {
@@ -881,15 +935,54 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
             clippedText(dl, leftX0, btnsRight, belowBtnsY, col32(p.text), tb);
             if (!meta1.empty() && leftX0 + timeW + 8.0f * dpi < btnsRight - lh * 3.0f) {
                 const float mx = leftX0 + timeW + 8.0f * dpi;
-                dl->PushClipRect(ImVec2(mx, belowBtnsY), ImVec2(btnsRight, std::min(qBtnY - 2.0f * dpi, belowBtnsY + lh + 2.0f)), true);
+                dl->PushClipRect(ImVec2(mx, belowBtnsY), ImVec2(btnsRight, std::min(metaBottomY - 2.0f * dpi, belowBtnsY + lh + 2.0f)), true);
                 dl->AddText(font, smallFont, ImVec2(mx, belowBtnsY + (lh - smallFont) * 0.5f), col32(p.textDim), meta1.c_str());
                 dl->PopClipRect();
             }
             const float line2Y = belowBtnsY + lh + 2.0f * dpi;
-            if (!meta2.empty() && line2Y + smallLh <= qBtnY - 1.0f * dpi) {
-                dl->PushClipRect(ImVec2(leftX0, line2Y), ImVec2(btnsRight, qBtnY - 1.0f * dpi), true);
+            if (!meta2.empty() && line2Y + smallLh <= metaBottomY - 1.0f * dpi) {
+                dl->PushClipRect(ImVec2(leftX0, line2Y), ImVec2(btnsRight, metaBottomY - 1.0f * dpi), true);
                 dl->AddText(font, smallFont, ImVec2(leftX0, line2Y), col32(p.textDim), meta2.c_str());
                 dl->PopClipRect();
+            }
+        }
+
+        // Szybki przelacznik ukladu/motywu nad paskiem HPF/LPF: [Klasyczny] [Kompakt] [Piano Roll]
+        if (showLayoutRow) {
+            struct LayoutItem { settings::UiLayout layout; Str label; };
+            constexpr LayoutItem kLayouts[] = {
+                {settings::UiLayout::Classic, Str::LayoutShortClassic},
+                {settings::UiLayout::Compact, Str::LayoutShortCompact},
+                {settings::UiLayout::PianoRoll, Str::LayoutShortPianoRoll},
+            };
+            const float qGap = 3.0f * dpi;
+            const float lw = std::max(1.0f, (leftColW - 2.0f * qGap) / 3.0f);
+            for (int li = 0; li < 3; ++li) {
+                const float lx0 = leftX0 + static_cast<float>(li) * (lw + qGap);
+                const float lx1 = (li == 2) ? btnsRight : (lx0 + lw);
+                const ImVec2 qa(lx0, layoutRowY), qb(lx1, layoutRowY + qBtnH);
+                const bool active = view.settings->ui.layout == kLayouts[li].layout;
+                const bool hov = ImGui::IsMouseHoveringRect(qa, qb);
+                dl->AddRectFilled(qa, qb, col32(active ? withAlpha(p.accent, 0.24f)
+                                                       : (hov ? p.gridBeat : p.panelHeader)));
+                dl->AddRect(qa, qb, col32(hov ? p.focusBorder : (active ? p.accent : p.border)));
+                const char* lbl = tr(kLayouts[li].label);
+                const ImVec2 ts = font->CalcTextSizeA(smallFont, FLT_MAX, 0.0f, lbl);
+                const float startX = qa.x + std::max(3.0f * dpi, (qb.x - qa.x - ts.x) * 0.5f);
+                dl->PushClipRect(qa, qb, true);
+                dl->AddText(font, smallFont, ImVec2(startX, qa.y + (qb.y - qa.y - ts.y) * 0.5f),
+                            col32(active || hov ? p.accent : p.text), lbl);
+                dl->PopClipRect();
+                if (hov) {
+                    ImGui::SetTooltip("%s", tr(Str::SetLayout));
+                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !active) {
+                        settings::Settings s = *view.settings;
+                        s.ui.layout = kLayouts[li].layout;
+                        if (s.ui.layout == settings::UiLayout::PianoRoll)
+                            s.ui.masterScopeView = settings::MasterScopeView::RainbowEq;
+                        actions.applySettings(s);
+                    }
+                }
             }
         }
 
@@ -1702,6 +1795,27 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
 
     // ---- wzorzec: kursor odtwarzania stoi nieruchomo w srodku, a wiersze przesuwaja sie plynnie (60 kl/s) ----
     dl->PushClipRect(ImVec2(wp.x, gridTop), ImVec2(wp.x + w, gridBottom + dpi), true);
+    const bool hasCover = (view.coverTexture != 0 && view.coverWidth > 0 && view.coverHeight > 0);
+    if (hasCover) {
+        const ImVec2 bgA(left, gridTop);
+        const ImVec2 bgB(rightEdge, gridBottom);
+        const float bw = std::max(1.0f, bgB.x - bgA.x);
+        const float bh = std::max(1.0f, bgB.y - bgA.y);
+        const float imgAspect = static_cast<float>(view.coverWidth) / static_cast<float>(view.coverHeight);
+        const float boxAspect = bw / bh;
+        ImVec2 uv0(0.0f, 0.0f), uv1(1.0f, 1.0f);
+        if (imgAspect > boxAspect) {
+            const float visU = boxAspect / imgAspect;
+            uv0.x = 0.5f * (1.0f - visU);
+            uv1.x = 1.0f - uv0.x;
+        } else {
+            const float visV = imgAspect / boxAspect;
+            uv0.y = 0.5f * (1.0f - visV);
+            uv1.y = 1.0f - uv0.y;
+        }
+        dl->AddImage(static_cast<ImTextureID>(view.coverTexture), bgA, bgB, uv0, uv1, IM_COL32(255, 255, 255, 84));
+        dl->AddRectFilled(bgA, bgB, col32(withAlpha(p.panel, 0.40f)));
+    }
     const float cursorY = gridTop + static_cast<float>(cursorIdx) * rowH;
     const float subRowPx = pat ? rowFrac * rowH : 0.0f;
     if (!pat) {
@@ -1710,14 +1824,16 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
     }
     static const char* const kDots = "\xC2\xB7\xC2\xB7\xC2\xB7";
     const ImU32 dimEmpty = col32(withAlpha(p.textDim, 0.40f));
+    const ImU32 barBgCol = col32(hasCover ? withAlpha(p.gridBar, 0.55f) : p.gridBar);
+    const ImU32 beatBgCol = col32(hasCover ? withAlpha(p.gridBeat, 0.42f) : p.gridBeat);
     for (int i = 0; pat && i <= visRows; ++i) {
         const float ry = gridTop + static_cast<float>(i) * rowH - subRowPx;
         if (ry + rowH < gridTop || ry > gridBottom + dpi) continue;
         const std::optional<std::uint64_t> dr = displayRow(static_cast<std::int64_t>(cur) + (i - cursorIdx), timing);
         const ImVec2 a(left, ry), b(rightEdge, ry + rowH);
         if (dr) {
-            if (*dr % 16 == 0) dl->AddRectFilled(a, b, col32(p.gridBar));
-            else if (*dr % 4 == 0) dl->AddRectFilled(a, b, col32(p.gridBeat));
+            if (*dr % 16 == 0) dl->AddRectFilled(a, b, barBgCol);
+            else if (*dr % 4 == 0) dl->AddRectFilled(a, b, beatBgCol);
         }
     }
     if (pat) {
@@ -1857,10 +1973,12 @@ void PlayerScreen::drawChannelToolbar(NavInput& nav, const PlayerView& view, Pla
     }
 
     float cx = x + 6.0f * dpi;
-    // Wysokosc paska oscyloskopow (klik lub F4): maly -> duzy -> ukryty.
+    // Wysokosc paska oscyloskopow (klik lub F4): maly -> duzy -> ukryty (w Piano Roll: wl. / wyl.).
     {
-        const Str st = strip_ == ScopeStrip::Small ? Str::StripSmall
-                       : strip_ == ScopeStrip::Large ? Str::StripLarge : Str::StripHidden;
+        const Str st = isPianoRollLayout(view)
+                           ? (strip_ == ScopeStrip::Hidden ? Str::SetFilterOff : Str::SetFilterOn)
+                           : (strip_ == ScopeStrip::Small ? Str::StripSmall
+                              : strip_ == ScopeStrip::Large ? Str::StripLarge : Str::StripHidden);
         const std::string lbl = std::string(tr(Str::ViewScopes)) + ": " + tr(st);
         if (button(cx, right, lbl, true, tr(Str::ViewToggle), 0) == 1) {
             cycleStrip(view, actions);

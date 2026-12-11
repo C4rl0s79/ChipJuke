@@ -88,6 +88,8 @@ class AyDecoder final : public ChipDecoder {
 public:
     AyDecoder(Host& h, std::size_t first, double clock) : ChipDecoder(h, first), core_(h, first, clock) {}
     void write(std::uint8_t /*port*/, std::uint8_t reg, std::uint8_t val) override { core_.write(reg & 0x0F, val); }
+    [[nodiscard]] std::uint64_t deadline() const override { return core_.deadline(); }
+    void onDeadline(std::uint64_t when) override { core_.onDeadline(when); }
 
 private:
     AyCore core_;
@@ -578,15 +580,74 @@ private:
 
 } // namespace
 
-// Instrument AY: bit0 = szum wmieszany, bit1 = obwiednia amplitudy, bit2 = ton wylaczony (sam szum) -> 0..7.
-// Nuta: z okresu tonu (f = clock / (16 * okres)); przy samym szumie z okresu szumu (obcieta do 0..127).
-// Glosnosc: amplituda 0..15 liniowo -> 0..0x40; tryb obwiedni = 0x40 (ksztalt obwiedni nie jest sledzony).
+// Instrument AY: bit0 = szum wmieszany, bit1 = obwiednia amplitudy, bit2 = ton wylaczony (sam szum) -> 0..7;
+// 8 = 4-bitowy PCM programowy (ton i szum wylaczone, szybkie zapisy do rejestru amplitudy, np. SSG Ch3 w PC-98).
+// Nuta: z okresu tonu (f = clock / (16 * okres)); przy samym szumie z okresu szumu (obcieta do 0..127); PCM = C-4.
+// Glosnosc: amplituda 0..15 liniowo -> 0..0x40; tryb obwiedni i PCM = 0x40.
 void AyCore::write(std::uint8_t reg, std::uint8_t val)
 {
     if (reg > 15) return;
     r_[reg] = val;
+    auto isPcmMode = [&](int c) {
+        const bool toneOn = !(r_[7] & (1u << c));
+        const bool noiseOn = !(r_[7] & (8u << c));
+        if (noiseOn) return false;
+        if (!toneOn) return true;
+        const unsigned p = static_cast<unsigned>(r_[2 * c]) | (static_cast<unsigned>(r_[2 * c + 1] & 0x0F) << 8);
+        return p <= 1;
+    };
+    if (reg <= 7) {
+        for (int c = 0; c < 3; ++c) {
+            if (!isPcmMode(c)) {
+                pcmActive_[c] = false;
+                pcmDeadline_[c] = kNever;
+                pcmLastWrite_[c] = kNever;
+            }
+        }
+    } else if (reg >= 8 && reg <= 10) {
+        const int c = reg - 8;
+        const bool env = (val & 0x10) != 0;
+        const std::uint8_t amp = val & 0x0F;
+        if (isPcmMode(c) && !env) {
+            if (amp != pcmLastAmp_[c]) {
+                if (pcmLastWrite_[c] != kNever && host_.now >= pcmLastWrite_[c] &&
+                    (host_.now - pcmLastWrite_[c]) <= kPcmWindowTicks) {
+                    pcmActive_[c] = true;
+                    pcmDeadline_[c] = host_.now + kPcmIdleTicks;
+                }
+                pcmLastWrite_[c] = host_.now;
+                pcmLastAmp_[c] = amp;
+            } else if (pcmActive_[c]) {
+                pcmDeadline_[c] = host_.now + kPcmIdleTicks;
+            }
+        } else {
+            pcmActive_[c] = false;
+            pcmDeadline_[c] = kNever;
+            pcmLastWrite_[c] = kNever;
+        }
+    }
     if (reg <= 10) {
         for (int c = 0; c < 3; ++c) update(c);
+    }
+}
+
+std::uint64_t AyCore::deadline() const
+{
+    std::uint64_t d = kNever;
+    for (int c = 0; c < 3; ++c)
+        if (pcmActive_[c]) d = std::min(d, pcmDeadline_[c]);
+    return d;
+}
+
+void AyCore::onDeadline(std::uint64_t when)
+{
+    for (int c = 0; c < 3; ++c) {
+        if (pcmActive_[c] && pcmDeadline_[c] <= when) {
+            pcmActive_[c] = false;
+            pcmDeadline_[c] = kNever;
+            pcmLastWrite_[c] = kNever;
+            update(c);
+        }
     }
 }
 
@@ -597,11 +658,19 @@ void AyCore::update(int c)
     const std::uint8_t v = r_[8 + c];
     const bool env = (v & 0x10) != 0;
     const int amp = v & 0x0F;
-    const bool audible = (toneOn || noiseOn) && (env || amp > 0);
+    const unsigned toneP = static_cast<unsigned>(r_[2 * c]) | (static_cast<unsigned>(r_[2 * c + 1] & 0x0F) << 8);
+    if (!noiseOn && (!toneOn || toneP <= 1)) {
+        if (pcmActive_[c]) {
+            emitState(host_.rec, base_ + static_cast<std::size_t>(c), tr_[c], true, 60, 8, 0x40);
+        } else {
+            emitState(host_.rec, base_ + static_cast<std::size_t>(c), tr_[c], false, 60, 8, 0);
+        }
+        return;
+    }
+    const bool audible = env || amp > 0;
     int midi;
     if (toneOn) {
-        unsigned p = static_cast<unsigned>(r_[2 * c]) | (static_cast<unsigned>(r_[2 * c + 1] & 0x0F) << 8);
-        if (p == 0) p = 1;
+        const unsigned p = toneP ? toneP : 1u;
         midi = midiFromHz(clock_ / (16.0 * p));
     } else {
         unsigned p = r_[6] & 0x1F;

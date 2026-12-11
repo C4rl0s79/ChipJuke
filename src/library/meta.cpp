@@ -1,5 +1,7 @@
 // vgmplay - library: metadane utworow (readTrackMeta) i cache JSON.
+#if defined(_WIN32)
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <new>
@@ -29,7 +31,11 @@ constexpr std::uint64_t kTicksPerSecond = 44100;   // format::kVgmSampleRate
 std::wstring keyOf(const fs::path& p)
 {
     std::wstring w = p.generic_wstring();
+#if defined(_WIN32)
     if (!w.empty()) ::CharLowerBuffW(w.data(), static_cast<DWORD>(w.size()));
+#else
+    for (wchar_t& c : w) c = static_cast<wchar_t>(std::towlower(c));
+#endif
     return w;
 }
 
@@ -50,6 +56,7 @@ std::string getStr(const json& o, const char* key)
 
 Result<FileStamp> statFile(const fs::path& path)
 {
+#if defined(_WIN32)
     WIN32_FILE_ATTRIBUTE_DATA d{};
     if (!::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &d)) return fsutil::winError("cannot stat file", ::GetLastError());
     if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return makeError(ErrorCode::InvalidArgument, "path is a directory");
@@ -57,6 +64,18 @@ Result<FileStamp> statFile(const fs::path& path)
     s.sizeBytes = (static_cast<std::uint64_t>(d.nFileSizeHigh) << 32) | d.nFileSizeLow;
     s.mtime = (static_cast<std::uint64_t>(d.ftLastWriteTime.dwHighDateTime) << 32) | d.ftLastWriteTime.dwLowDateTime;
     return s;
+#else
+    std::error_code ec;
+    const auto st = fs::status(path, ec);
+    if (ec || !fs::exists(st)) return makeError(ErrorCode::NotFound, "cannot stat file: " + ec.message());
+    if (fs::is_directory(st)) return makeError(ErrorCode::InvalidArgument, "path is a directory");
+    FileStamp s;
+    s.sizeBytes = fs::file_size(path, ec);
+    if (ec) return makeError(ErrorCode::Io, "cannot stat file size: " + ec.message());
+    const auto wt = fs::last_write_time(path, ec);
+    if (!ec) s.mtime = static_cast<std::uint64_t>(wt.time_since_epoch().count());
+    return s;
+#endif
 }
 
 bool isCloudPlaceholderError(const Error& e) noexcept
@@ -67,11 +86,15 @@ bool isCloudPlaceholderError(const Error& e) noexcept
 Result<TrackMeta> readTrackMeta(const fs::path& path, const CancelToken& cancel, bool allowCloudDownload)
 {
     try {
+#if defined(_WIN32)
         if (!allowCloudDownload) {
             const DWORD a = ::GetFileAttributesW(path.c_str());
             if (a != INVALID_FILE_ATTRIBUTES && isCloudPlaceholder(a))
                 return makeError(ErrorCode::CloudPlaceholder, "cloud placeholder (content not local); download not requested");
         }
+#else
+        (void)allowCloudDownload;
+#endif
         auto stamp = statFile(path);   // przed odczytem: zmiana w trakcie => cache niezgodny przy nastepnym uzyciu
         if (!stamp.ok()) return stamp.error();
         auto lt = loader::loadTrackFromFile(path, {}, cancel);

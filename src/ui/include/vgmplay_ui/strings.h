@@ -287,6 +287,9 @@ enum class Str {
     SetLayoutPianoRoll,
     PanelPianoRoll,
     ScopeModeRainbowEq,
+    LayoutShortClassic,
+    LayoutShortCompact,
+    LayoutShortPianoRoll,
     Count
 };
 

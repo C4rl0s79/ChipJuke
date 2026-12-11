@@ -295,6 +295,9 @@ constexpr Entry kTexts[] = {
     /*SetLayoutPianoRoll*/ {"Piano Roll (lanes + EQ)", "Piano Roll (tory nut + EQ)"},
     /*PanelPianoRoll*/ {"PIANO ROLL", "PIANO ROLL"},
     /*ScopeModeRainbowEq*/ {"EQ LED", "EQ LED"},
+    /*LayoutShortClassic*/ {"Classic", "Klasyczny"},
+    /*LayoutShortCompact*/ {"Compact", "Kompakt"},
+    /*LayoutShortPianoRoll*/ {"Piano Roll", "Piano Roll"},
 };
 static_assert(sizeof(kTexts) / sizeof(kTexts[0]) == static_cast<std::size_t>(Str::Count),
               "tablica tekstow musi pokrywac cale enum Str");

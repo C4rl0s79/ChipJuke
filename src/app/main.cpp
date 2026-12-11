@@ -22,6 +22,7 @@
 #include <knownfolders.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <wincodec.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -94,6 +95,140 @@ void resizeSwapChain(D3D& d, UINT w, UINT h)
     d.swapChain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
     createRenderTarget(d);
 }
+
+// Cache tekstury PNG (obrazek z katalogu odtwarzanej gry) dla tla Piano Roll.
+// Skanuje katalog wylacznie przy zmianie folderu biezacego utworu; dekoduje przez WIC -> DX11 SRV.
+struct CoverArtCache {
+    ComPtr<IWICImagingFactory> wic;
+    ComPtr<ID3D11ShaderResourceView> srv;
+    int width = 0;
+    int height = 0;
+    std::filesystem::path lastDir;
+    bool hasDir = false;
+
+    void reset() noexcept
+    {
+        srv.Reset();
+        wic.Reset();
+        width = 0;
+        height = 0;
+        lastDir.clear();
+        hasDir = false;
+    }
+
+    static std::filesystem::path findPngInDir(const std::filesystem::path& dir)
+    {
+        std::error_code ec;
+        if (dir.empty() || !std::filesystem::is_directory(dir, ec)) return {};
+        std::vector<std::filesystem::path> pngs;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (ec) break;
+            if (!entry.is_regular_file(ec)) continue;
+            const std::wstring ext = entry.path().extension().wstring();
+            if (ext.size() == 4 &&
+                (ext[0] == L'.') &&
+                (std::towlower(ext[1]) == L'p') &&
+                (std::towlower(ext[2]) == L'n') &&
+                (std::towlower(ext[3]) == L'g')) {
+                const auto fsz = entry.file_size(ec);
+                if (!ec && fsz > 0 && fsz <= 16u * 1024u * 1024u)
+                    pngs.push_back(entry.path());
+            }
+        }
+        if (pngs.empty()) return {};
+        std::sort(pngs.begin(), pngs.end());
+        // Preferuj plik o nazwie odpowiadajacej katalogowi albo typowej nazwie okladki.
+        const std::wstring dirLower = [&] {
+            std::wstring s = dir.filename().wstring();
+            for (wchar_t& c : s) c = static_cast<wchar_t>(std::towlower(c));
+            return s;
+        }();
+        for (const auto& p : pngs) {
+            std::wstring stem = p.stem().wstring();
+            for (wchar_t& c : stem) c = static_cast<wchar_t>(std::towlower(c));
+            if (stem == dirLower || stem == L"cover" || stem == L"folder" || stem == L"title" || stem == L"front")
+                return p;
+        }
+        return pngs.front();
+    }
+
+    bool loadTexture(ID3D11Device* device, const std::filesystem::path& file)
+    {
+        if (!device || file.empty()) return false;
+        if (!wic) {
+            (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                        IID_PPV_ARGS(&wic)))) {
+                return false;
+            }
+        }
+        ComPtr<IWICBitmapDecoder> decoder;
+        if (FAILED(wic->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ,
+                                                  WICDecodeMetadataCacheOnLoad, &decoder))) {
+            return false;
+        }
+        ComPtr<IWICBitmapFrameDecode> frame;
+        if (FAILED(decoder->GetFrame(0, &frame))) return false;
+        UINT w = 0, h = 0;
+        if (FAILED(frame->GetSize(&w, &h)) || w == 0 || h == 0 || w > 4096 || h > 4096) return false;
+
+        ComPtr<IWICFormatConverter> conv;
+        if (FAILED(wic->CreateFormatConverter(&conv))) return false;
+        if (FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA,
+                                    WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+            return false;
+        }
+        const UINT stride = w * 4u;
+        std::vector<std::uint8_t> pixels(static_cast<std::size_t>(stride) * h);
+        if (FAILED(conv->CopyPixels(nullptr, stride, static_cast<UINT>(pixels.size()), pixels.data())))
+            return false;
+
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = w;
+        td.Height = h;
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_IMMUTABLE;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+        D3D11_SUBRESOURCE_DATA init = {};
+        init.pSysMem = pixels.data();
+        init.SysMemPitch = stride;
+
+        ComPtr<ID3D11Texture2D> tex;
+        if (FAILED(device->CreateTexture2D(&td, &init, &tex))) return false;
+
+        D3D11_SHADER_RESOURCE_VIEW_DESC srvd = {};
+        srvd.Format = td.Format;
+        srvd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        srvd.Texture2D.MipLevels = 1;
+        ComPtr<ID3D11ShaderResourceView> view;
+        if (FAILED(device->CreateShaderResourceView(tex.Get(), &srvd, &view))) return false;
+
+        srv = std::move(view);
+        width = static_cast<int>(w);
+        height = static_cast<int>(h);
+        return true;
+    }
+
+    void update(ID3D11Device* device, const std::shared_ptr<const vgmplay::loader::LoadedTrack>& track)
+    {
+        const std::filesystem::path dir = (track && !track->path.empty()) ? track->path.parent_path() : std::filesystem::path{};
+        if (hasDir && dir == lastDir) return;
+        hasDir = true;
+        lastDir = dir;
+        srv.Reset();
+        width = 0;
+        height = 0;
+        if (dir.empty()) return;
+        const std::filesystem::path png = findPngInDir(dir);
+        if (!png.empty()) (void)loadTexture(device, png);
+    }
+
+    std::uintptr_t textureId() const noexcept { return reinterpret_cast<std::uintptr_t>(srv.Get()); }
+};
 
 // Font osadzony jako zasob RCDATA (jeden przenosny plik exe).
 const void* loadFontResource(int& size)
@@ -288,6 +423,7 @@ int main()
 
     vgmplay::ui::NavInput nav;
     vgmplay::ui::PlayerScreen screen;
+    CoverArtCache coverArt;
     screen.setDiagnosticsVisible(cl.diag);
     std::optional<vgmplay::ui::BrowserMode> pendingBrowser = cl.browser;   // DIAGNOSTYKA: po pierwszym pump() (view.settings)
     const int stripChoice = cl.scopeStrip >= 0 ? cl.scopeStrip : static_cast<int>(controller->settings().ui.scopeBar);
@@ -393,6 +529,8 @@ int main()
             screen.openBrowser(*pendingBrowser, controller->view());
             pendingBrowser.reset();
         }
+        coverArt.update(d3d.device.Get(), controller->view().track);
+        controller->setCoverArt(coverArt.textureId(), coverArt.width, coverArt.height);
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
@@ -419,6 +557,7 @@ int main()
     }
 
     controller.reset(); // zatrzymuje watki silnika i workera oraz urzadzenie audio
+    coverArt.reset();
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
