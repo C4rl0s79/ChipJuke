@@ -25,8 +25,9 @@
 namespace vgmplay::ui {
 
 struct FrameInfo {
-    float fps = 0.0f;   // zmierzone renderowane klatki/s
-    bool idle = false;  // petla jest w trybie bezczynnosci
+    float fps = 0.0f;     // zmierzone renderowane klatki/s
+    bool idle = false;    // petla jest w trybie bezczynnosci
+    bool phoneMode = false; // ekran < 7": brak dolnej belki EQ/Scope, wyzszy gorny panel, klikalny mini-wizualizer
 };
 
 // Wysokosc paska oscyloskopow kanalow nad wzorcem (F4 przechodzi Small -> Large -> Hidden).
@@ -299,6 +300,8 @@ private:
     char plFilterBuf_[128] = {};
     std::uint64_t lastZipSerial_ = 0;
     std::uint64_t lastZipInstalledSerial_ = 0;
+    bool phoneMode_ = false;
+    int phoneVisMode_ = 0; // 0 = Wektoroskop, 1 = Widmo, 2 = EQ LED
 };
 
 } // namespace vgmplay::ui

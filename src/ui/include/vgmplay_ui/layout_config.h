@@ -44,15 +44,18 @@ struct CompactWindowGeometry {
 // Wylicza prostokaty wszystkich paneli w ukladzie Compact (proporcjonalnie do W, H i bazowego lh).
 [[nodiscard]] inline CompactWindowGeometry computeCompactGeometry(float W, float H, float lh, float gap,
                                                                   float statusH, float hintSpace,
-                                                                  float playlistFontScale = 0.0f) noexcept
+                                                                  float playlistFontScale = 0.0f,
+                                                                  bool hideBottomScope = false) noexcept
 {
     CompactWindowGeometry g{};
     const float compactLh = lh * CompactLayoutConfig::FONT_SCALE;
     (void)playlistFontScale; // zmiana rozmiaru czcionki zmienia ilosc miesczacego sie tekstu, nigdy rozmiar panelu
 
-    // Gorny pas: stala wysokosc niezalezna od skali czcionki (~23% wysokosci okna, min. na wygodny widok playlisty).
+    // Gorny pas: stala wysokosc niezalezna od skali czcionki (~23% wysokosci okna; na telefonie < 7" wiekszy bez dolnej belki).
     const float minForLines = (compactLh + 4.0f) + 12.5f * (compactLh + 2.0f) + 8.0f;
-    const float topBarH = std::clamp(std::max(H * 0.23f, minForLines), lh * 11.5f, H * 0.34f);
+    const float topBarH = hideBottomScope
+                              ? std::clamp(std::max(H * 0.36f, lh * 10.5f), lh * 10.0f, H * 0.42f)
+                              : std::clamp(std::max(H * 0.23f, minForLines), lh * 11.5f, H * 0.34f);
     const float innerW = std::max(1.0f, W - 3.0f * gap);
     const float minTransportW = std::min(innerW * 0.52f, lh * 26.0f);
     const float transportW = std::clamp(innerW * (1.0f - CompactLayoutConfig::TOP_BAR_PLAYLIST_SHARE),
@@ -63,6 +66,15 @@ struct CompactWindowGeometry {
 
     const float bodyY = topBarH + 2.0f * gap;
     const float bodyH = std::max(1.0f, H - bodyY - statusH - 2.0f * gap - hintSpace);
+
+    if (hideBottomScope) {
+        const float fullW = std::max(1.0f, W - 2.0f * gap);
+        g.tracker = {gap, bodyY, fullW, bodyH};
+        g.info = {0.0f, 0.0f, 0.0f, 0.0f};
+        g.scope = {0.0f, 0.0f, 0.0f, 0.0f};
+        g.status = {gap, H - statusH - gap - hintSpace, fullW, statusH};
+        return g;
+    }
 
     // Dolny pas: Info po lewej (szerokosc x1.5, wysokosc == dolny oscyloskop), Master Scope po prawej (wysokosc x0.5).
     const float classicScopeH = std::clamp(bodyH * 0.25f, lh * 5.0f, lh * 12.0f);
@@ -89,15 +101,17 @@ struct CompactWindowGeometry {
 // w srodku pelnoszerokosciowe tory nut (z automatycznym podzialem na 2 polowy dla wielu kanalow),
 // na dole pelnoszerokosciowy panel EQ / Scope.
 [[nodiscard]] inline CompactWindowGeometry computePianoRollGeometry(float W, float H, float lh, float gap,
-                                                                    float statusH, float hintSpace) noexcept
+                                                                    float statusH, float hintSpace,
+                                                                    bool hideBottomScope = false) noexcept
 {
     CompactWindowGeometry g{};
     const float compactLh = lh * CompactLayoutConfig::FONT_SCALE;
     const float minForLines = (compactLh + 4.0f) + 9.0f * (compactLh + 2.0f) + 6.0f;
-    // Na szerokich telefonach (19.6:9) dajemy gornemu paskowi nieco wiecej miejsca (do 34% H),
-    // zeby zmiescic wszystkie przyciski transportu i liste utworow bez sciskania.
-    const float maxTopShare = (W > H * 1.85f) ? 0.34f : 0.28f;
-    const float topBarH = std::clamp(std::max(H * 0.22f, minForLines), lh * 9.5f, H * maxTopShare);
+    // Na telefonach (< 7") usuwamy dolna belke EQ/Scope, powiekszamy gorny panel i obnizamy nuty do dolu.
+    const float maxTopShare = hideBottomScope ? 0.42f : ((W > H * 1.85f) ? 0.34f : 0.28f);
+    const float topBarH = hideBottomScope
+                              ? std::clamp(std::max(H * 0.36f, lh * 10.5f), lh * 10.0f, H * maxTopShare)
+                              : std::clamp(std::max(H * 0.22f, minForLines), lh * 9.5f, H * maxTopShare);
     const float innerW = std::max(1.0f, W - 3.0f * gap);
     const float minTransportW = std::min(innerW * 0.50f, lh * 26.0f);
     const float transportW = std::clamp(innerW * (1.0f - CompactLayoutConfig::TOP_BAR_PLAYLIST_SHARE),
@@ -108,13 +122,14 @@ struct CompactWindowGeometry {
 
     const float bodyY = topBarH + 2.0f * gap;
     const float bodyH = std::max(1.0f, H - bodyY - statusH - 2.0f * gap - hintSpace);
-    const float eqH = std::clamp(H * 0.16f, lh * 4.5f, std::min(lh * 9.5f, bodyH * 0.32f));
-    const float trackerH = std::max(1.0f, bodyH - eqH - gap);
+    const float eqH = hideBottomScope ? 0.0f
+                                      : std::clamp(H * 0.16f, lh * 4.5f, std::min(lh * 9.5f, bodyH * 0.32f));
+    const float trackerH = std::max(1.0f, bodyH - (hideBottomScope ? 0.0f : (eqH + gap)));
     const float fullW = std::max(1.0f, W - 2.0f * gap);
 
     g.tracker = {gap, bodyY, fullW, trackerH};
     g.info = {0.0f, 0.0f, 0.0f, 0.0f};
-    g.scope = {gap, bodyY + trackerH + gap, fullW, eqH};
+    g.scope = hideBottomScope ? PanelRect{0.0f, 0.0f, 0.0f, 0.0f} : PanelRect{gap, bodyY + trackerH + gap, fullW, eqH};
     g.status = {gap, H - statusH - gap - hintSpace, fullW, statusH};
     return g;
 }

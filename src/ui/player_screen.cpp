@@ -573,8 +573,9 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
     // [E4] panele Playlista i Info ~70% dawnej szerokosci (wiecej miejsca dla wzorca), z rozsadnym minimum.
     const float leftW = std::clamp(W * 0.32f * kSidePanelScale, lh * 11.0f, lh * 21.0f);
     const float plFontOverride = view.settings ? view.settings->ui.fontScalePlaylist : 0.0f;
-    const CompactWindowGeometry cg = pianoRoll ? computePianoRollGeometry(W, H, lh, gap, statusH, hintSpace)
-                                               : (compact ? computeCompactGeometry(W, H, lh, gap, statusH, hintSpace, plFontOverride)
+    phoneMode_ = info.phoneMode;
+    const CompactWindowGeometry cg = pianoRoll ? computePianoRollGeometry(W, H, lh, gap, statusH, hintSpace, phoneMode_)
+                                               : (compact ? computeCompactGeometry(W, H, lh, gap, statusH, hintSpace, plFontOverride, phoneMode_)
                                                           : CompactWindowGeometry{});
     sideW_ = compact ? cg.info.w : leftW;
     const float rightX = leftW + 2 * gap;
@@ -619,7 +620,7 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
         drawTransport(nav, view, actions, cg.transport.x, cg.transport.y, cg.transport.w, cg.transport.h);
         drawPlaylist(nav, view, actions, cg.playlist.x, cg.playlist.y, cg.playlist.w, cg.playlist.h);
         drawPianoRoll(nav, view, actions, cg.tracker.x, cg.tracker.y, cg.tracker.w, cg.tracker.h);
-        drawScope(view, actions, cg.scope.x, cg.scope.y, cg.scope.w, cg.scope.h);
+        if (cg.scope.h > 1.0f) drawScope(view, actions, cg.scope.x, cg.scope.y, cg.scope.w, cg.scope.h);
         drawStatus(view, actions, cg.status.x, cg.status.y, cg.status.w, cg.status.h);
         if (diag_) drawDiagnostics(view, info, cg.tracker.x + cg.tracker.w - std::min(cg.tracker.w, lh * 30.0f),
                                    cg.tracker.y, std::min(cg.tracker.w, lh * 30.0f));
@@ -627,8 +628,8 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
         drawTransport(nav, view, actions, cg.transport.x, cg.transport.y, cg.transport.w, cg.transport.h);
         drawPlaylist(nav, view, actions, cg.playlist.x, cg.playlist.y, cg.playlist.w, cg.playlist.h);
         drawTracker(nav, view, actions, cg.tracker.x, cg.tracker.y, cg.tracker.w, cg.tracker.h);
-        drawInfo(nav, view, actions, cg.info.x, cg.info.y, cg.info.w, cg.info.h);
-        drawScope(view, actions, cg.scope.x, cg.scope.y, cg.scope.w, cg.scope.h);
+        if (cg.info.h > 1.0f) drawInfo(nav, view, actions, cg.info.x, cg.info.y, cg.info.w, cg.info.h);
+        if (cg.scope.h > 1.0f) drawScope(view, actions, cg.scope.x, cg.scope.y, cg.scope.w, cg.scope.h);
         drawStatus(view, actions, cg.status.x, cg.status.y, cg.status.w, cg.status.h);
         if (diag_) drawDiagnostics(view, info, cg.tracker.x + cg.tracker.w - std::min(cg.tracker.w, lh * 30.0f),
                                    cg.tracker.y, std::min(cg.tracker.w, lh * 30.0f));
@@ -1127,7 +1128,9 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
             }
         }
 
-        // Srodkowa kolumna: kwadratowy wektoroskop; prawa kolumna: analizator widma na cala wysokosc.
+        // Prawa czesc panelu Transportu:
+        // - na telefonie (< 7"): jedno duze okienko przelaczane kliknieciem: Wektoroskop -> Widmo -> EQ LED.
+        // - na tablecie / desktopie: obok siebie kwadratowy wektoroskop i analizator widma.
         const float midX0 = btnsRight + 10.0f * dpi;
         const float panelRight = wp.x + w - 8.0f * dpi;
         const float remainW = panelRight - midX0;
@@ -1138,21 +1141,11 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
             view.transport.state != TransportState::Failed)
             haveScope = scb->extract(view.transport.audibleFrame, kScopeFrames, scopeL_, scopeR_);
 
-        float rightX0 = midX0;
-        if (areaH >= lh * 3.0f && remainW >= lh * 3.0f) {
-            const float vecSize = std::min(areaH, remainW);
-            const float vy = areaY0 + (areaH - vecSize) * 0.5f;
-            drawVectorscope(dl, ImVec2(midX0, vy), ImVec2(midX0 + vecSize, vy + vecSize), haveScope, scopeL_, scopeR_, dpi);
-            rightX0 = midX0 + vecSize + 10.0f * dpi;
-        }
-
-        const float rightW = panelRight - rightX0;
-        if (rightW >= lh * 6.0f && areaH >= lh * 3.0f) {
+        auto drawMiniSpectrumBox = [&](const ImVec2& sa, const ImVec2& sbRect) {
             const float dt = std::clamp(io.DeltaTime, 0.0f, 0.1f);
             updateSpectrumBands(haveScope && st == TransportState::Playing, scopeL_, scopeR_,
                                 view.sampleRate, dt, kMiniSpecBands, miniSpecLevel_, miniSpecPeak_, miniSpecPeakAge_);
 
-            const ImVec2 sa(rightX0, areaY0), sbRect(panelRight, areaY1);
             dl->AddRectFilled(sa, sbRect, col32(p.scopeCell));
             dl->AddRect(sa, sbRect, col32(p.scopeGrid));
             const float padS = 4.0f * dpi;
@@ -1189,6 +1182,88 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
                 const float tw = font->CalcTextSizeA(smallFont, FLT_MAX, 0.0f, fl.txt).x;
                 const float lx = std::clamp(sa.x + padS + plotW * u - tw * 0.5f, sa.x + padS, sbRect.x - padS - tw);
                 dl->AddText(font, smallFont, ImVec2(lx, plotB + dpi), col32(p.textDim), fl.txt);
+            }
+        };
+
+        if (phoneMode_) {
+            if (remainW >= lh * 3.0f && areaH >= lh * 3.0f) {
+                const ImVec2 va(midX0, areaY0), vb(panelRight, areaY1);
+                const bool vhov = ImGui::IsMouseHoveringRect(va, vb);
+                if (vhov && (isTouchScreen() ? touchTapReleased(dpi) : ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
+                    phoneVisMode_ = (phoneVisMode_ + 1) % 3;
+                }
+                if (phoneVisMode_ == 0) {
+                    dl->AddRectFilled(va, vb, col32(p.scopeCell));
+                    dl->AddRect(va, vb, col32(vhov ? p.focusBorder : p.scopeGrid));
+                    const float vecSize = std::min(areaH - 2.0f * dpi, remainW - 2.0f * dpi);
+                    const float vx = midX0 + (remainW - vecSize) * 0.5f;
+                    const float vy = areaY0 + (areaH - vecSize) * 0.5f;
+                    drawVectorscope(dl, ImVec2(vx, vy), ImVec2(vx + vecSize, vy + vecSize), haveScope, scopeL_, scopeR_, dpi);
+                } else if (phoneVisMode_ == 1) {
+                    drawMiniSpectrumBox(va, vb);
+                } else {
+                    // Teczowy EQ LED w gornym panelu Transportu (24 pasma).
+                    const float dt = std::clamp(io.DeltaTime, 0.0f, 0.1f);
+                    updateSpectrumBands(haveScope && st == TransportState::Playing, scopeL_, scopeR_,
+                                        view.sampleRate, dt, kMiniSpecBands, miniSpecLevel_, miniSpecPeak_, miniSpecPeakAge_);
+                    dl->AddRectFilled(va, vb, col32(p.scopeCell));
+                    dl->AddRect(va, vb, col32(vhov ? p.focusBorder : p.scopeGrid));
+                    const float padE = 4.0f * dpi;
+                    const float plotW = std::max(4.0f, (vb.x - va.x) - 2.0f * padE);
+                    const float plotH = std::max(6.0f, (vb.y - va.y) - 2.0f * padE);
+                    const float plotB = va.y + padE + plotH;
+                    const float gapX = std::max(1.5f, 2.0f * dpi);
+                    const float gapY = std::max(1.5f, 2.0f * dpi);
+                    const int segCount = std::clamp(static_cast<int>(plotH / (6.5f * dpi)), 6, 12);
+                    const float segH = std::max(2.0f, (plotH - gapY * static_cast<float>(segCount - 1)) / static_cast<float>(segCount));
+                    const float bw = std::max(2.0f, (plotW - gapX * static_cast<float>(kMiniSpecBands - 1)) / static_cast<float>(kMiniSpecBands));
+                    const float round = std::min(segH * 0.4f, bw * 0.35f);
+                    for (int b = 0; b < kMiniSpecBands; ++b) {
+                        const float xBar = va.x + padE + static_cast<float>(b) * (bw + gapX);
+                        const float t = static_cast<float>(b) / static_cast<float>(std::max(1, kMiniSpecBands - 1));
+                        const ImVec4 bandCol = rainbowEqColor(t);
+                        const int lit = static_cast<int>(std::ceil(miniSpecLevel_[b] * static_cast<float>(segCount) - 0.05f));
+                        const int peakSeg = (miniSpecPeak_[b] > 0.03f)
+                                                ? std::clamp(static_cast<int>(std::ceil(miniSpecPeak_[b] * static_cast<float>(segCount))) - 1,
+                                                             0, segCount - 1)
+                                                : -1;
+                        for (int s = 0; s < segCount; ++s) {
+                            const float sy1 = plotB - static_cast<float>(s) * (segH + gapY);
+                            const float sy0 = sy1 - segH;
+                            if (s < lit) {
+                                const float topBoost = 0.08f * (static_cast<float>(s) / static_cast<float>(std::max(1, segCount - 1)));
+                                const ImVec4 c(std::min(1.0f, bandCol.x + topBoost),
+                                               std::min(1.0f, bandCol.y + topBoost),
+                                               std::min(1.0f, bandCol.z + topBoost), 0.96f);
+                                dl->AddRectFilled(ImVec2(xBar, sy0), ImVec2(xBar + bw, sy1), col32(c), round);
+                            } else if (s == peakSeg) {
+                                dl->AddRectFilled(ImVec2(xBar, sy0), ImVec2(xBar + bw, sy1), col32(withAlpha(bandCol, 0.72f)), round);
+                            } else {
+                                dl->AddRectFilled(ImVec2(xBar, sy0), ImVec2(xBar + bw, sy1), col32(withAlpha(p.vuOff, 0.55f)), round);
+                            }
+                        }
+                    }
+                }
+                const char* modeLbl = phoneVisMode_ == 0 ? tr(Str::ScopeModeOsc)
+                                    : phoneVisMode_ == 1 ? tr(Str::ScopeModeSpectrum)
+                                                         : tr(Str::ScopeModeRainbowEq);
+                const ImVec2 ms = font->CalcTextSizeA(smallFont, FLT_MAX, 0.0f, modeLbl);
+                const ImVec2 ba(vb.x - ms.x - 8.0f * dpi, va.y + 2.0f * dpi);
+                const ImVec2 bb(vb.x - 2.0f * dpi, va.y + ms.y + 4.0f * dpi);
+                dl->AddRectFilled(ba, bb, col32(withAlpha(p.panel, 0.78f)), 2.0f * dpi);
+                dl->AddText(font, smallFont, ImVec2(ba.x + 3.0f * dpi, ba.y + dpi), col32(p.accent), modeLbl);
+            }
+        } else {
+            float rightX0 = midX0;
+            if (areaH >= lh * 3.0f && remainW >= lh * 3.0f) {
+                const float vecSize = std::min(areaH, remainW);
+                const float vy = areaY0 + (areaH - vecSize) * 0.5f;
+                drawVectorscope(dl, ImVec2(midX0, vy), ImVec2(midX0 + vecSize, vy + vecSize), haveScope, scopeL_, scopeR_, dpi);
+                rightX0 = midX0 + vecSize + 10.0f * dpi;
+            }
+            const float rightW = panelRight - rightX0;
+            if (rightW >= lh * 6.0f && areaH >= lh * 3.0f) {
+                drawMiniSpectrumBox(ImVec2(rightX0, areaY0), ImVec2(panelRight, areaY1));
             }
         }
     } else {

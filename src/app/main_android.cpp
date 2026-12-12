@@ -9,7 +9,9 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <SDL3/SDL_system.h>
 #include <GLES3/gl3.h>
+#include <jni.h>
 #include <imgui.h>
 #include <imgui_impl_opengl3.h>
 #include <imgui_impl_sdl3.h>
@@ -132,6 +134,23 @@ struct CoverArtCacheGl {
     std::uintptr_t textureId() const noexcept { return static_cast<std::uintptr_t>(tex); }
 };
 
+float queryScreenDiagonalInches()
+{
+    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!env || !activity) return 0.0f;
+    float inches = 0.0f;
+    jclass cls = env->GetObjectClass(activity);
+    if (cls) {
+        jmethodID mid = env->GetMethodID(cls, "getScreenDiagonalInches", "()F");
+        if (mid) inches = env->CallFloatMethod(activity, mid);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(cls);
+    }
+    env->DeleteLocalRef(activity);
+    return inches;
+}
+
 } // namespace
 
 int main(int /*argc*/, char* /*argv*/[])
@@ -189,6 +208,10 @@ int main(int /*argc*/, char* /*argv*/[])
 
     float dpiScale = computeTouchScale(window);
     vgmplay::ui::applyTheme(dpiScale);
+
+    const float diagInches = queryScreenDiagonalInches();
+    const bool phoneMode = (diagInches > 0.5f && diagInches < 7.0f);
+    SDL_Log("ChipJuke: screen diagonal = %.2f in (phoneMode=%d)", diagInches, phoneMode ? 1 : 0);
 
     ImGui_ImplSDL3_InitForOpenGL(window, glCtx);
     ImGui_ImplOpenGL3_Init("#version 300 es");
@@ -382,7 +405,7 @@ int main(int /*argc*/, char* /*argv*/[])
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
-        screen.frame(nav, controller->view(), *controller, {fps, idle});
+        screen.frame(nav, controller->view(), *controller, {fps, idle, phoneMode});
         ImGui::Render();
 
         int fbW = 0, fbH = 0;

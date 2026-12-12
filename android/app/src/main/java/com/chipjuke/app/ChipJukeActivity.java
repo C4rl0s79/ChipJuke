@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
+import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -41,6 +42,19 @@ public class ChipJukeActivity extends SDLActivity {
         if (hasFocus) {
             enterImmersiveMode();
         }
+    }
+
+    // Zwraca fizyczna przekatna ekranu w calach (np. ~6.9" dla telefonu, ~11.5" dla tabletu).
+    @SuppressWarnings("deprecation")
+    public float getScreenDiagonalInches() {
+        DisplayMetrics dm = new DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+        double xdpi = dm.xdpi > 40.0f ? dm.xdpi : dm.densityDpi;
+        double ydpi = dm.ydpi > 40.0f ? dm.ydpi : dm.densityDpi;
+        if (xdpi <= 0.0 || ydpi <= 0.0) return 0.0f;
+        double wIn = dm.widthPixels / xdpi;
+        double hIn = dm.heightPixels / ydpi;
+        return (float) Math.hypot(wIn, hIn);
     }
 
     // Android 15 (targetSdk 35) wymusza edge-to-edge: dopasowujemy obszar renderowania SDL do
