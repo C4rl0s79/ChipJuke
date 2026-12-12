@@ -79,13 +79,7 @@ private:
 [[nodiscard]] float volumeCurve(float linear) noexcept
 {
     const float x = std::clamp(linear, 0.0f, 1.0f);
-#if defined(__ANDROID__)
-    // Na Androidzie AudioFlinger / kodeki Bluetooth A2DP i DRC glosnika latwo przesterowuja
-    // przy szczytach bliskich 0 dBFS nawet przy niskiej glosnosci systemowej; zostawiamy ~4.5 dB zapasu.
-    return x * x * 0.60f;
-#else
     return x * x;       // krzywa kwadratowa: percepcyjnie rowniejszy suwak niz liniowy
-#endif
 }
 
 // Miekki limiter (soft-knee) powyzej 0.85: zapobiega ostremu cyfrowemu obcinaniu szczytow.
