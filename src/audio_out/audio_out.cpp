@@ -238,8 +238,16 @@ Result<DeviceInfo> AudioOut::open(const Config& config)
     d.rerouted.store(false, std::memory_order_relaxed);
     d.interrupted.store(false, std::memory_order_relaxed);
 
-    const ma_backend backends[1] = {toMaBackend(config.backend)};
-    ma_result res = ma_context_init(backends, 1, nullptr, &d.context);
+    ma_backend backends[2] = {toMaBackend(config.backend), ma_backend_null};
+    ma_uint32 backendCount = 1;
+#if defined(__ANDROID__)
+    if (config.backend == Config::Backend::Default) {
+        backends[0] = ma_backend_aaudio;
+        backends[1] = ma_backend_opensl;
+        backendCount = 2;
+    }
+#endif
+    ma_result res = ma_context_init(backends, backendCount, nullptr, &d.context);
     if (res != MA_SUCCESS)
         return makeError(ErrorCode::NotFound,
                          std::string("ma_context_init failed: ") + ma_result_description(res));
@@ -251,14 +259,14 @@ Result<DeviceInfo> AudioOut::open(const Config& config)
     bool fellBack = false;
     bool found = false;
     if (!config.deviceId.empty()) {
-        auto devs = enumerate(d.context, backends[0]);
+        auto devs = enumerate(d.context, d.context.backend);
         if (devs.ok()) {
             for (const auto& e : devs.value()) {
                 if (e.entry.id == config.deviceId) {
                     chosenId = e.maId;
                     found = true;
                     // Null: jedyna pozycja to domyslne - bez jawnego id.
-                    useChosen = backends[0] != ma_backend_null;
+                    useChosen = d.context.backend != ma_backend_null;
                     break;
                 }
             }
@@ -274,7 +282,16 @@ Result<DeviceInfo> AudioOut::open(const Config& config)
     dc.sampleRate = config.sampleRate;                     // 0 = natywna
     dc.periodSizeInMilliseconds = config.periodMs;
     dc.periods = config.periods;
+#if defined(__ANDROID__)
+    // Na Androidzie Bluetooth A2DP (SBC/AAC/LDAC/aptX) zle znosi tryb low_latency i auto-restart
+    // w watku bledu AAudio; tryb conservative + bezpieczne ponowne otwarcie w AppController eliminuje zwiechy.
+    dc.performanceProfile = ma_performance_profile_conservative;
+    dc.aaudio.usage = ma_aaudio_usage_media;
+    dc.aaudio.contentType = ma_aaudio_content_type_music;
+    dc.aaudio.noAutoStartAfterReroute = MA_TRUE;
+#else
     dc.performanceProfile = ma_performance_profile_low_latency;
+#endif
     dc.noPreSilencedOutputBuffer = MA_FALSE;
     dc.dataCallback = &Impl::dataCallback;
     dc.notificationCallback = &Impl::notificationCallback;

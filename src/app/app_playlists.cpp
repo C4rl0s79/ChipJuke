@@ -1196,8 +1196,9 @@ void AppController::switchAudioDevice()
 {
     audio_.stop();
     pcm_.discardPending();   // [E3-sec] konsument zatrzymany: stare PCM nie trafi do nowego urzadzenia
+    audioCfg_.backend = options_.nullAudio ? audio_out::Config::Backend::Null : audio_out::Config::Backend::Default;
     audioCfg_.deviceId = settings_.audio.device;
-    audioCfg_.sampleRate = view_.sampleRate;   // silnik renderuje w stalej czestotliwosci; konwersje robi WASAPI
+    audioCfg_.sampleRate = view_.sampleRate;   // silnik renderuje w stalej czestotliwosci; resampler miniaudio/system dopasowuje kodek
     auto r = audio_.open(audioCfg_);
     bool fellBack = r.ok() && r.value().fellBackToDefault;
     std::string firstError = r.ok() ? std::string() : r.error().message;
@@ -1216,7 +1217,7 @@ void AppController::switchAudioDevice()
             const std::string msg = r.error().message.empty() ? firstError : r.error().message;
             audioFellBack_ = false;
             audioNoOutput_ = true;   // UI pokazuje "brak wyjscia"; ponawiane w pump() i przy Confirm w wierszu urzadzenia
-            audioRetryAt_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            audioRetryAt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(700);
             audioError_ = msg;
             const auto s = audio_.start();
             if (!s.ok()) audioError_ = s.error().message;
@@ -1226,7 +1227,7 @@ void AppController::switchAudioDevice()
     audioFellBack_ = fellBack;
     if (!r.ok()) {
         audioNoOutput_ = true;   // takze Null nie dziala: ponawiaj
-        audioRetryAt_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        audioRetryAt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(700);
         audioError_ = r.error().message;
         return;
     }
@@ -1235,7 +1236,17 @@ void AppController::switchAudioDevice()
     audioError_.clear();
     if (audioFellBack_ && !wasNoOutput) postNotice(ui::tr(ui::Str::SetAudioFallback), {settings_.audio.device});
     const auto s = audio_.start();
-    if (!s.ok()) audioError_ = s.error().message;
+    if (!s.ok()) {
+        audioError_ = s.error().message;
+        if (!options_.nullAudio) {
+            audio_out::Config nul = audioCfg_;
+            nul.backend = audio_out::Config::Backend::Null;
+            nul.deviceId.clear();
+            if (audio_.open(nul).ok()) (void)audio_.start();
+            audioNoOutput_ = true;
+            audioRetryAt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(700);
+        }
+    }
 }
 
 void AppController::selectPlaylist(std::size_t index)

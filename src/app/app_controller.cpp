@@ -469,11 +469,19 @@ void AppController::pump()
 
     if (audioNoOutput_ && std::chrono::steady_clock::now() >= audioRetryAt_) switchAudioDevice();   // [E3-sec]
     const audio_out::DeviceEvents de = audio_.pollEvents();
-    if (de.lost) {
-        const auto r = audio_.reopen();
-        if (!r.ok()) audioError_ = r.error().message;
-        else if (r.value().sampleRate != view_.sampleRate)
-            audioError_ = ui::tr(ui::Str::NtAudioRateChanged);
+    if ((de.lost || de.rerouted) && !options_.nullAudio) {
+        // Urzadzenie audio zniknelo lub zmienilo trase/kodek (np. Bluetooth SBC/AAC/LDAC).
+        // Przelaczamy tymczasowo na backend Null (silnik i UI dzialaja plynnie bez zamarzania)
+        // i ponawiamy otwarcie wlasciwego urzadzenia za 400 ms ze stalym view_.sampleRate.
+        audio_.stop();
+        pcm_.discardPending();
+        audio_out::Config nul = audioCfg_;
+        nul.backend = audio_out::Config::Backend::Null;
+        nul.deviceId.clear();
+        nul.sampleRate = view_.sampleRate;
+        if (audio_.open(nul).ok()) (void)audio_.start();
+        audioNoOutput_ = true;
+        audioRetryAt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
     }
 
     {
