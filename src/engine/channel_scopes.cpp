@@ -38,10 +38,15 @@ void ChannelScopeBank::bind(std::shared_ptr<const loader::LoadedTrack> track, co
     track_ = std::move(track);
     cfg_ = cfg;
     // Kopie kanalowe sluza wylacznie do rysowania oscyloskopow/VU (nie trafiaja na wyjscie audio):
-    // pomijamy ciezkie rdzenie Nuked ('NUKE'), zeby 8+ kopii w jednym watku nie powodowalo underrunow.
+    // pomijamy ciezkie rdzenie Nuked ('NUKE') i wymuszamy lekki MAME dla YM2151 (ktory domyslnie uzywa NUKE),
+    // zeby 8+ kopii w jednym watku nie dlawilo CPU ani nie powodowalo underrunow.
     cfg_.cores.erase(std::remove_if(cfg_.cores.begin(), cfg_.cores.end(),
-                                    [](const CoreChoice& c) { return c.coreId == 0x4E554B45u; }),
+                                    [](const CoreChoice& c) {
+                                        return c.coreId == 0x4E554B45u || c.type == ChipType::YM2151;
+                                    }),
                      cfg_.cores.end());
+    cfg_.cores.push_back(CoreChoice{ChipType::YM2151, 0, 0x4D414D45u});
+    cfg_.cores.push_back(CoreChoice{ChipType::YM2151, 1, 0x4D414D45u});
     devices_ = info.layout.devices;
     deviceCount_ = devices_.size();
 
