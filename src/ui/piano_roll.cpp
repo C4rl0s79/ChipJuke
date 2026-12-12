@@ -175,7 +175,7 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
         }
         ~PianoFontGuard() { pop(); }
     };
-    const float rawScale = view.settings ? view.settings->ui.fontScaleTracker : 0.0f;
+    const float rawScale = panelFontTracker(view);
     const float trkScale = (rawScale > 0.01f) ? std::clamp(rawScale, 0.5f, 1.5f) : CompactLayoutConfig::FONT_SCALE;
     PianoFontGuard fontGuard(trkScale);
     if (clickedInside()) nav.setFocus(Panel::Tracker);

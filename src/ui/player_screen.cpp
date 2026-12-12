@@ -572,8 +572,9 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
     const float bodyH = H - bodyY - statusH - 2 * gap - hintSpace;
     // [E4] panele Playlista i Info ~70% dawnej szerokosci (wiecej miejsca dla wzorca), z rozsadnym minimum.
     const float leftW = std::clamp(W * 0.32f * kSidePanelScale, lh * 11.0f, lh * 21.0f);
-    const float plFontOverride = view.settings ? view.settings->ui.fontScalePlaylist : 0.0f;
     phoneMode_ = info.phoneMode;
+    portraitMode_ = H > W * 1.05f;
+    const float plFontOverride = panelFontPlaylist(view);
     const CompactWindowGeometry cg = pianoRoll ? computePianoRollGeometry(W, H, lh, gap, statusH, hintSpace, phoneMode_)
                                                : (compact ? computeCompactGeometry(W, H, lh, gap, statusH, hintSpace, plFontOverride, phoneMode_)
                                                           : CompactWindowGeometry{});
@@ -696,7 +697,7 @@ void PlayerScreen::drawTransport(NavInput& nav, const PlayerView& view, PlayerAc
     const Palette& p = palette();
     if (!beginPanel("##transport", x, y, w, h)) { ImGui::End(); return; }
     const bool compact = isCompactLayout(view) || isPianoRollLayout(view);
-    const float trScale = effectivePanelFontScale(view.settings ? view.settings->ui.fontScaleTransport : 0.0f,
+    const float trScale = effectivePanelFontScale(panelFontTransport(view),
                                                   false, 1.0f);
     ScopedFontScale fontGuard(std::fabs(trScale - 1.0f) > 0.005f, trScale);
     if (clickedInside()) nav.setFocus(Panel::Transport);
@@ -1313,7 +1314,7 @@ void PlayerScreen::drawInfo(NavInput& nav, const PlayerView& view, PlayerActions
 {
     const Palette& p = palette();
     if (!beginPanel("##info", x, y, w, h)) { ImGui::End(); return; }
-    const float infoScale = effectivePanelFontScale(view.settings ? view.settings->ui.fontScaleInfo : 0.0f,
+    const float infoScale = effectivePanelFontScale(panelFontInfo(view),
                                                     isCompactLayout(view));
     ScopedFontScale fontGuard(std::fabs(infoScale - 1.0f) > 0.005f, infoScale);
     if (clickedInside()) nav.setFocus(Panel::Info);
@@ -1542,7 +1543,7 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
     const Palette& p = palette();
     if (!beginPanel("##tracker", x, y, w, h)) { ImGui::End(); return; }
     const bool compact = isCompactLayout(view);
-    const float trkScale = effectivePanelFontScale(view.settings ? view.settings->ui.fontScaleTracker : 0.0f, compact);
+    const float trkScale = effectivePanelFontScale(panelFontTracker(view), compact);
     ScopedFontScale fontGuard(std::fabs(trkScale - 1.0f) > 0.005f, trkScale);
     if (clickedInside()) nav.setFocus(Panel::Tracker);
     kGrid_.begin();
@@ -2145,7 +2146,7 @@ void PlayerScreen::drawScope(const PlayerView& view, PlayerActions& actions, flo
     const Palette& p = palette();
     if (!beginPanel("##scope", x, y, w, h)) { ImGui::End(); return; }
     const bool compactScope = isCompactLayout(view) || isPianoRollLayout(view);
-    const float scopeFontScale = effectivePanelFontScale(view.settings ? view.settings->ui.fontScaleTracker : 0.0f, compactScope);
+    const float scopeFontScale = effectivePanelFontScale(panelFontTracker(view), compactScope);
     ScopedFontScale fontGuard(std::fabs(scopeFontScale - 1.0f) > 0.005f, scopeFontScale);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float bar = drawFrame(dl, tr(Str::PanelScope), false);

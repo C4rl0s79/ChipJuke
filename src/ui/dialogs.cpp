@@ -241,10 +241,22 @@ void PlayerScreen::changeSetting(int row, int dir, const PlayerView& view, Playe
             s.ui.masterScopeView = settings::MasterScopeView::RainbowEq;
         break;
     }
-    case 12: s.ui.fontScaleTransport = stepPanelFontScale(s.ui.fontScaleTransport, dir); break;
-    case 13: s.ui.fontScalePlaylist = stepPanelFontScale(s.ui.fontScalePlaylist, dir); break;
-    case 14: s.ui.fontScaleTracker = stepPanelFontScale(s.ui.fontScaleTracker, dir); break;
-    case 15: s.ui.fontScaleInfo = stepPanelFontScale(s.ui.fontScaleInfo, dir); break;
+    case 12:
+        if (portraitMode_) s.ui.fontScaleTransportPortrait = stepPanelFontScale(s.ui.fontScaleTransportPortrait, dir);
+        else s.ui.fontScaleTransport = stepPanelFontScale(s.ui.fontScaleTransport, dir);
+        break;
+    case 13:
+        if (portraitMode_) s.ui.fontScalePlaylistPortrait = stepPanelFontScale(s.ui.fontScalePlaylistPortrait, dir);
+        else s.ui.fontScalePlaylist = stepPanelFontScale(s.ui.fontScalePlaylist, dir);
+        break;
+    case 14:
+        if (portraitMode_) s.ui.fontScaleTrackerPortrait = stepPanelFontScale(s.ui.fontScaleTrackerPortrait, dir);
+        else s.ui.fontScaleTracker = stepPanelFontScale(s.ui.fontScaleTracker, dir);
+        break;
+    case 15:
+        if (portraitMode_) s.ui.fontScaleInfoPortrait = stepPanelFontScale(s.ui.fontScaleInfoPortrait, dir);
+        else s.ui.fontScaleInfo = stepPanelFontScale(s.ui.fontScaleInfo, dir);
+        break;
     case 17:
         s.library.folderClickMode = s.library.folderClickMode == settings::FolderClickMode::ReplaceActive
                                         ? settings::FolderClickMode::SeparatePlaylists
@@ -502,10 +514,13 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
                        : s.ui.layout == settings::UiLayout::Compact ? Str::SetLayoutCompact
                                                                     : Str::SetLayoutClassic),
                     true});
-    rows.push_back({Str::SetFontTransport, formatPanelFontScale(s.ui.fontScaleTransport), true});
-    rows.push_back({Str::SetFontPlaylist, formatPanelFontScale(s.ui.fontScalePlaylist), true});
-    rows.push_back({Str::SetFontTracker, formatPanelFontScale(s.ui.fontScaleTracker), true});
-    rows.push_back({Str::SetFontInfo, formatPanelFontScale(s.ui.fontScaleInfo), true});
+    const std::string orientTag = isTouch ? (portraitMode_ ? (lang() == Lang::Pl ? " (pion)" : " (port.)")
+                                                           : (lang() == Lang::Pl ? " (poziom)" : " (land.)"))
+                                          : std::string();
+    rows.push_back({Str::SetFontTransport, formatPanelFontScale(panelFontTransport(view)) + orientTag, true});
+    rows.push_back({Str::SetFontPlaylist, formatPanelFontScale(panelFontPlaylist(view)) + orientTag, true});
+    rows.push_back({Str::SetFontTracker, formatPanelFontScale(panelFontTracker(view)) + orientTag, true});
+    rows.push_back({Str::SetFontInfo, formatPanelFontScale(panelFontInfo(view)) + orientTag, true});
     rows.push_back({Str::SetFoldersRoot,
                     s.library.quickFoldersRoot.empty() ? std::string(tr(Str::SetFoldersRootEmpty))
                                                        : sanitizeForDisplay(s.library.quickFoldersRoot),

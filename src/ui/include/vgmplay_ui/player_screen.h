@@ -298,9 +298,31 @@ private:
     bool plFilterOpen_ = false;
     bool plFilterFocus_ = false;
     char plFilterBuf_[128] = {};
+    [[nodiscard]] float panelFontTransport(const PlayerView& v) const noexcept
+    {
+        if (!v.settings) return 0.0f;
+        return portraitMode_ ? v.settings->ui.fontScaleTransportPortrait : v.settings->ui.fontScaleTransport;
+    }
+    [[nodiscard]] float panelFontPlaylist(const PlayerView& v) const noexcept
+    {
+        if (!v.settings) return 0.0f;
+        return portraitMode_ ? v.settings->ui.fontScalePlaylistPortrait : v.settings->ui.fontScalePlaylist;
+    }
+    [[nodiscard]] float panelFontTracker(const PlayerView& v) const noexcept
+    {
+        if (!v.settings) return 0.0f;
+        return portraitMode_ ? v.settings->ui.fontScaleTrackerPortrait : v.settings->ui.fontScaleTracker;
+    }
+    [[nodiscard]] float panelFontInfo(const PlayerView& v) const noexcept
+    {
+        if (!v.settings) return 0.0f;
+        return portraitMode_ ? v.settings->ui.fontScaleInfoPortrait : v.settings->ui.fontScaleInfo;
+    }
+
     std::uint64_t lastZipSerial_ = 0;
     std::uint64_t lastZipInstalledSerial_ = 0;
     bool phoneMode_ = false;
+    bool portraitMode_ = false;
     int phoneVisMode_ = 0; // 0 = Wektoroskop, 1 = Widmo, 2 = EQ LED
 };
 

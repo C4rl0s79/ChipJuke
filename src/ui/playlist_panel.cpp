@@ -762,8 +762,9 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
     const bool compact = view.settings && (view.settings->ui.layout == settings::UiLayout::Compact ||
                                            view.settings->ui.layout == settings::UiLayout::PianoRoll);
     const float baseLh = ImGui::GetTextLineHeight(); // przed zmiana skali czcionki: geometria kolumn nie zalezy od fontScalePlaylist
-    const float plScale = (view.settings && view.settings->ui.fontScalePlaylist > 0.0f)
-                              ? view.settings->ui.fontScalePlaylist
+    const float rawPlScale = panelFontPlaylist(view);
+    const float plScale = (rawPlScale > 0.0f)
+                              ? rawPlScale
                               : (compact ? CompactLayoutConfig::FONT_SCALE : 1.0f);
     // Blok wewnatrz okna: PopFont() MUSI wykonac sie PRZED ImGui::End() (w tym przy wczesnych return).
     {

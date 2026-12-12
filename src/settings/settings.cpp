@@ -330,6 +330,10 @@ Result<Settings> fromJson(std::string_view text, std::vector<Warning>* warnings,
             if (getFloat(c, *ui, "fontScalePlaylist", f)) s.ui.fontScalePlaylist = f;
             if (getFloat(c, *ui, "fontScaleTracker", f)) s.ui.fontScaleTracker = f;
             if (getFloat(c, *ui, "fontScaleInfo", f)) s.ui.fontScaleInfo = f;
+            if (getFloat(c, *ui, "fontScaleTransportPortrait", f)) s.ui.fontScaleTransportPortrait = f;
+            if (getFloat(c, *ui, "fontScalePlaylistPortrait", f)) s.ui.fontScalePlaylistPortrait = f;
+            if (getFloat(c, *ui, "fontScaleTrackerPortrait", f)) s.ui.fontScaleTrackerPortrait = f;
+            if (getFloat(c, *ui, "fontScaleInfoPortrait", f)) s.ui.fontScaleInfoPortrait = f;
             if (getUint(c, *ui, "rowTicks", u)) s.ui.rowTicks = static_cast<std::uint32_t>((std::min<std::uint64_t>)(u, 1u << 24));
         }
         s.ui.fontScale = clampWarn<float>(c, "ui.fontScale", s.ui.fontScale, 0.5f, 3.0f);
@@ -340,6 +344,10 @@ Result<Settings> fromJson(std::string_view text, std::vector<Warning>* warnings,
         clampPanelFont("ui.fontScalePlaylist", s.ui.fontScalePlaylist);
         clampPanelFont("ui.fontScaleTracker", s.ui.fontScaleTracker);
         clampPanelFont("ui.fontScaleInfo", s.ui.fontScaleInfo);
+        clampPanelFont("ui.fontScaleTransportPortrait", s.ui.fontScaleTransportPortrait);
+        clampPanelFont("ui.fontScalePlaylistPortrait", s.ui.fontScalePlaylistPortrait);
+        clampPanelFont("ui.fontScaleTrackerPortrait", s.ui.fontScaleTrackerPortrait);
+        clampPanelFont("ui.fontScaleInfoPortrait", s.ui.fontScaleInfoPortrait);
         s.ui.rowTicks = clampWarn<std::uint32_t>(c, "ui.rowTicks", s.ui.rowTicks, 64, 44100);
 
         if (const json* in = getObject(c, root, "input")) {
@@ -425,6 +433,10 @@ std::string toJson(const Settings& s)
                   {"fontScalePlaylist", round3(s.ui.fontScalePlaylist)},
                   {"fontScaleTracker", round3(s.ui.fontScaleTracker)},
                   {"fontScaleInfo", round3(s.ui.fontScaleInfo)},
+                  {"fontScaleTransportPortrait", round3(s.ui.fontScaleTransportPortrait)},
+                  {"fontScalePlaylistPortrait", round3(s.ui.fontScalePlaylistPortrait)},
+                  {"fontScaleTrackerPortrait", round3(s.ui.fontScaleTrackerPortrait)},
+                  {"fontScaleInfoPortrait", round3(s.ui.fontScaleInfoPortrait)},
                   {"rowTicks", s.ui.rowTicks}};
 
     json binds = json::array();
