@@ -366,7 +366,8 @@ bool PlayerScreen::wantsAnimation(const PlayerView& v) const
                             std::fabs(quickScrollSmooth_ - quickScrollTarget_) > 0.005f ||
                             std::fabs(folderTrackScrollSmooth_ - folderTrackScrollTarget_) > 0.005f;
     return v.transport.state == TransportState::Playing || v.transport.state == TransportState::Loading ||
-           v.loading || v.scan.active || v.zip.extracting || v.playlistsLoading || dragging_ || seekDrag_ || volumeDrag_ || seekHold_ > 0 || vu_.active() ||
+           v.loading || v.scan.active || v.zip.extracting || v.playlistsLoading || dragging_ || seekDrag_ || volumeDrag_ || seekHold_ > 0 ||
+           pianoHoldChan_ >= 0 || vu_.active() ||
            scrollAnim || folderTracksLoading_ || (browser_.isOpen() && browser_.loading());
 }
 

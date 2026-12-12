@@ -278,6 +278,7 @@ int main(int /*argc*/, char* /*argv*/[])
     SDL_FingerID activeFinger = 0;
     float touchStartX = 0.0f, touchStartY = 0.0f, touchLastY = 0.0f;
     bool touchScrollActive = false;
+    bool suppressNextTouchMouseUp = false;
     bool frameTouchScrolled = false;
     float frameTouchX = 0.0f, frameTouchY = 0.0f, frameTouchWheelY = 0.0f;
 
@@ -304,6 +305,7 @@ int main(int /*argc*/, char* /*argv*/[])
                 touchStartY = e.tfinger.y * static_cast<float>(winH);
                 touchLastY = touchStartY;
                 touchScrollActive = false;
+                suppressNextTouchMouseUp = false;
             }
         } else if (e.type == SDL_EVENT_FINGER_MOTION && e.tfinger.fingerID == activeFinger) {
             int winW = 1, winH = 1;
@@ -335,9 +337,14 @@ int main(int /*argc*/, char* /*argv*/[])
             activeFinger = 0;
             touchScrollActive = false;
             if (wasScrolling) {
+                suppressNextTouchMouseUp = true;
                 settle = 12;
                 return;
             }
+        } else if (suppressNextTouchMouseUp &&
+                   e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.which == SDL_TOUCH_MOUSEID) {
+            suppressNextTouchMouseUp = false;
+            return;
         } else if (touchScrollActive &&
                    (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ||
                     e.type == SDL_EVENT_MOUSE_MOTION) &&

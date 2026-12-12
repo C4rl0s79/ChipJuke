@@ -761,7 +761,6 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
     if (!beginPanel("##playlist", x, y, w, h)) { ImGui::End(); return; }
     const bool compact = view.settings && (view.settings->ui.layout == settings::UiLayout::Compact ||
                                            view.settings->ui.layout == settings::UiLayout::PianoRoll);
-    const float baseLh = ImGui::GetTextLineHeight(); // przed zmiana skali czcionki: geometria kolumn nie zalezy od fontScalePlaylist
     const float rawPlScale = panelFontPlaylist(view);
     const float plScale = (rawPlScale > 0.0f)
                               ? rawPlScale

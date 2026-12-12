@@ -23,6 +23,7 @@ constexpr std::uint32_t kSigCen  = 0x02014b50u;
 constexpr std::uint32_t kSigLoc  = 0x04034b50u;
 
 constexpr std::size_t   kMaxEntries          = 4096;
+constexpr std::uint64_t kMaxCentralDirBytes  = 16ull * 1024ull * 1024ull;  // 16 MiB
 constexpr std::uint64_t kMaxTotalUnpacked    = 512ull * 1024ull * 1024ull; // 512 MiB
 constexpr std::uint64_t kMaxSingleFileBytes  = 128ull * 1024ull * 1024ull; // 128 MiB
 constexpr std::size_t   kIoBufSize           = 65536;
@@ -141,7 +142,7 @@ bool unpackEntry(std::ifstream& in, const CenEntry& e, const fs::path& outPath,
     }
 
     std::vector<std::uint8_t> inBuf(kIoBufSize);
-    if (e.method == 0) {
+    if (e.method == 0 || (e.compSize == 0 && e.uncompSize == 0)) {
         std::uint64_t rem = e.compSize;
         while (rem > 0) {
             if (isCancelled(cancel)) return false;
@@ -306,7 +307,8 @@ ZipExtractResult extractZipToStaging(const fs::path& zipPath,
     const std::uint32_t cdSize     = rd32(tail.data() + eocdPos + 12);
     const std::uint32_t cdOffset   = rd32(tail.data() + eocdPos + 16);
 
-    if (static_cast<std::uint64_t>(cdOffset) + static_cast<std::uint64_t>(cdSize) > fileSize) {
+    if (cdSize > kMaxCentralDirBytes ||
+        static_cast<std::uint64_t>(cdOffset) + static_cast<std::uint64_t>(cdSize) > fileSize) {
         res.error = "Uszkodzony katalog centralny archiwum ZIP";
         return res;
     }

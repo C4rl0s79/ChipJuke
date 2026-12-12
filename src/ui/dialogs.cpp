@@ -547,13 +547,12 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
         if (visRows[static_cast<std::size_t>(vi)] == setSel_) { selVisIdx = vi; break; }
     if (selVisIdx < setScroll_) setScroll_ = selVisIdx;
     if (selVisIdx >= setScroll_ + visCap) setScroll_ = selVisIdx - visCap + 1;
-    static float setWheelAccum = 0.0f;
     if (maxSetScroll > 0 && ImGui::IsMouseHoveringRect(ImVec2(x0, listTop), ImVec2(x0 + bw, listBottom)) && io.MouseWheel != 0.0f) {
-        setWheelAccum += io.MouseWheel * 1.5f;
-        const int steps = static_cast<int>(setWheelAccum);
+        setWheelAccum_ += io.MouseWheel * 1.5f;
+        const int steps = static_cast<int>(setWheelAccum_);
         if (steps != 0) {
             setScroll_ -= steps;
-            setWheelAccum -= static_cast<float>(steps);
+            setWheelAccum_ -= static_cast<float>(steps);
         }
     }
     setScroll_ = std::clamp(setScroll_, 0, maxSetScroll);

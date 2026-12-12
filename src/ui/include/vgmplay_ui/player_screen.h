@@ -324,6 +324,10 @@ private:
     bool phoneMode_ = false;
     bool portraitMode_ = false;
     int phoneVisMode_ = 0; // 0 = Wektoroskop, 1 = Widmo, 2 = EQ LED
+    int pianoHoldChan_ = -1;
+    bool pianoHoldFired_ = false;
+    float setWheelAccum_ = 0.0f;
+    float brwWheelAccum_ = 0.0f;
 };
 
 } // namespace vgmplay::ui

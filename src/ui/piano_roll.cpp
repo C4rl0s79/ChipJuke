@@ -417,7 +417,8 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
             // ---- 1. Kolorowa karta kanalu po lewej ----
             const ImVec2 cardA(colX, ry);
             const ImVec2 cardB(colX + grid.cardW, ry1);
-            const bool cardHover = ImGui::IsMouseHoveringRect(cardA, cardB);
+            const bool inArea = io.MousePos.y >= areaY && io.MousePos.y <= areaY + areaH;
+            const bool cardHover = inArea && ImGui::IsMouseHoveringRect(cardA, cardB);
 
             ImVec4 cardFill = muted ? rgb(0x1D2028)
                                     : (activeCard ? (soundingNow && playing ? mixColor(baseCol, rgb(0xFFFFFF), 0.08f) : baseCol)
@@ -434,11 +435,48 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
                 drawFocusRing(dl, ImVec2(cardA.x + dpi, cardA.y + dpi), ImVec2(cardB.x - dpi, cardB.y - dpi), dpi);
             }
 
-            // Klikniecie karty: lewy = Mute, prawy = Solo (na dotyku dopiero na release bez przewijania).
-            if (cardHover) {
-                const bool cardClick = isTouchScreen() ? touchTapReleased(dpi)
-                                                       : ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-                if (cardClick) {
+            // Przycisk/znacznik Solo (S) w prawym gornym rogu karty (na dotyku zawsze klikalny przycisk S).
+            const bool touch = isTouchScreen();
+            const float soloBtnW = std::max(ImGui::CalcTextSize("S").x + 10.0f * dpi, lh * 1.25f);
+            const float soloBtnH = std::min(grid.laneH - 4.0f * dpi, std::max(lh + 2.0f * dpi, lh * 1.15f));
+            const ImVec2 sBtnA(cardB.x - soloBtnW - 3.0f * dpi, cardA.y + 2.0f * dpi);
+            const ImVec2 sBtnB(cardB.x - 3.0f * dpi, cardA.y + 2.0f * dpi + soloBtnH);
+            const bool soloBtnHov = touch && cardHover && ImGui::IsMouseHoveringRect(sBtnA, sBtnB);
+
+            // Klikniecie karty:
+            // - desktop: lewy = Mute, prawy = Solo
+            // - dotyk: krotki tap = Mute, tap w przycisk [S] lub przytrzymanie (~0.35 s) = Solo
+            if (touch) {
+                if (cardHover && !soloBtnHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    pianoHoldChan_ = ch;
+                    pianoHoldFired_ = false;
+                }
+                if (pianoHoldChan_ == ch && !pianoHoldFired_ && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                    const ImVec2 d = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f);
+                    const float maxMove = 10.0f * (dpi > 0.4f ? dpi : 0.4f);
+                    if ((d.x * d.x + d.y * d.y) > (maxMove * maxMove)) {
+                        pianoHoldChan_ = -1;
+                    } else if (io.MouseDownDuration[0] >= 0.35f) {
+                        chan_ = ch;
+                        actions.toggleChannelSolo(ch);
+                        pianoHoldFired_ = true;
+                    }
+                }
+                if (soloBtnHov && touchTapReleased(dpi)) {
+                    chan_ = ch;
+                    actions.toggleChannelSolo(ch);
+                    pianoHoldChan_ = -1;
+                    pianoHoldFired_ = false;
+                } else if (cardHover && touchTapReleased(dpi)) {
+                    if (!(pianoHoldChan_ == ch && pianoHoldFired_)) {
+                        chan_ = ch;
+                        actions.toggleChannelMute(ch);
+                    }
+                    pianoHoldChan_ = -1;
+                    pianoHoldFired_ = false;
+                }
+            } else if (cardHover) {
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                     chan_ = ch;
                     actions.toggleChannelMute(ch);
                 } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
@@ -491,14 +529,32 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
             const ImVec4 subCol = muted ? rgb(0x525866)
                                         : (activeCard ? rgb(0xFFFFFF, 0.80f) : rgb(0x7A8090));
 
-            const float badgeReserve = (userMuted || soloed) ? (20.0f * dpi) : 0.0f;
+            const float badgeReserve = touch ? (soloBtnW + 8.0f * dpi)
+                                             : ((userMuted || soloed) ? (20.0f * dpi) : 0.0f);
             clippedText(dl, cardA.x + textPadX, cardB.x - textPadX - badgeReserve, cardA.y + textPadY,
                         col32(titleCol), chName.c_str());
             if (showSub) {
-                clippedText(dl, cardA.x + textPadX, cardB.x - textPadX, cardA.y + textPadY + lh + 2.0f * dpi,
-                            col32(subCol), subName.c_str());
+                clippedText(dl, cardA.x + textPadX, cardB.x - textPadX - (touch ? (soloBtnW + 4.0f * dpi) : 0.0f),
+                            cardA.y + textPadY + lh + 2.0f * dpi, col32(subCol), subName.c_str());
             }
-            if (userMuted || soloed) {
+            if (touch) {
+                const ImVec4 bgS = soloed ? withAlpha(p.soloOn, 0.90f)
+                                          : (soloBtnHov ? withAlpha(p.accent, 0.35f) : rgb(0x090B10, 0.48f));
+                dl->AddRectFilled(sBtnA, sBtnB, col32(bgS), 3.0f * dpi);
+                dl->AddRect(sBtnA, sBtnB, col32(soloed ? p.soloOn : withAlpha(p.text, 0.32f)), 3.0f * dpi);
+                const ImVec2 st = ImGui::CalcTextSize("S");
+                dl->AddText(ImVec2(sBtnA.x + (soloBtnW - st.x) * 0.5f, sBtnA.y + (soloBtnH - st.y) * 0.5f),
+                            col32(soloed ? p.cursorText : rgb(0xFFFFFF, 0.85f)), "S");
+                if (userMuted && !soloed) {
+                    const float mw = ImGui::CalcTextSize("M").x + 6.0f * dpi;
+                    const ImVec2 ma(sBtnA.x - mw - 3.0f * dpi, sBtnA.y);
+                    const ImVec2 mb(sBtnA.x - 3.0f * dpi, sBtnB.y);
+                    dl->AddRectFilled(ma, mb, col32(withAlpha(p.muteOn, 0.85f)), 3.0f * dpi);
+                    const ImVec2 mt = ImGui::CalcTextSize("M");
+                    dl->AddText(ImVec2(ma.x + (mw - mt.x) * 0.5f, ma.y + (soloBtnH - mt.y) * 0.5f),
+                                col32(p.cursorText), "M");
+                }
+            } else if (userMuted || soloed) {
                 const char* badge = soloed ? "S" : "M";
                 const ImVec4 bCol = soloed ? p.soloOn : p.muteOn;
                 const float bw = ImGui::CalcTextSize(badge).x + 8.0f * dpi;
@@ -620,6 +676,11 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
         const float thumbH = std::max(18.0f * dpi, areaH * (areaH / grid.totalContentH));
         const float thumbY = areaY + (areaH - thumbH) * (pianoScrollPx_ / maxScroll);
         dl->AddRectFilled(ImVec2(sbX, thumbY), ImVec2(sbX + sbW, thumbY + thumbH), col32(p.focusBorder), 2.0f * dpi);
+    }
+
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        pianoHoldChan_ = -1;
+        pianoHoldFired_ = false;
     }
 
     fontGuard.pop();
