@@ -191,6 +191,7 @@ int main(int /*argc*/, char* /*argv*/[])
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_IsTouchScreen;
+    io.ConfigInputTrickleEventQueue = false;
 
     std::vector<std::uint8_t> fontBytes = loadAssetFile("fonts/BIZUDGothic-Regular.ttf");
     vgmplay::ui::installFont(io, fontBytes.empty() ? nullptr : fontBytes.data(),
@@ -273,10 +274,12 @@ int main(int /*argc*/, char* /*argv*/[])
     int fpsFrames = 0;
     float fps = 0.0f;
 
-    // Stan gestu przewijania palcem (pionowy drag -> MouseWheel w ImGui).
+    // Stan gestu przewijania palcem (pionowy drag -> 1 sklejony MouseWheel na klatke; brak laga na 480 Hz dotyku).
     SDL_FingerID activeFinger = 0;
     float touchStartX = 0.0f, touchStartY = 0.0f, touchLastY = 0.0f;
     bool touchScrollActive = false;
+    bool frameTouchScrolled = false;
+    float frameTouchX = 0.0f, frameTouchY = 0.0f, frameTouchWheelY = 0.0f;
 
     auto handle = [&](SDL_Event& e) {
         // Systemowy przycisk Wstecz (Android Back): zamyka modale lub otwiera Menu.
@@ -316,10 +319,11 @@ int main(int /*argc*/, char* /*argv*/[])
             }
             if (touchScrollActive) {
                 const float dy = py - touchLastY;
-                ImGuiIO& curIo = ImGui::GetIO();
-                curIo.AddMousePosEvent(px, py);
-                // Zsynchronizowane z ruchem palca (1:1 bez ospalego przewijania).
-                curIo.AddMouseWheelEvent(0.0f, dy / (12.0f * dpiScale));
+                // Sklejamy wszystkie probki FINGER_MOTION (np. 480 Hz) w jedno zdarzenie na klatke!
+                frameTouchScrolled = true;
+                frameTouchX = px;
+                frameTouchY = py;
+                frameTouchWheelY += dy / (12.0f * dpiScale);
                 touchLastY = py;
                 settle = 12;
                 return;
@@ -380,6 +384,8 @@ int main(int /*argc*/, char* /*argv*/[])
     while (running) {
         const bool animating = screen.wantsAnimation(controller->view()) || nav.anyHeld() || settle > 0;
         SDL_Event e;
+        frameTouchScrolled = false;
+        frameTouchWheelY = 0.0f;
         if (background) {
             if (SDL_WaitEventTimeout(&e, 250)) handle(e);
         } else if (!animating) {
@@ -387,6 +393,11 @@ int main(int /*argc*/, char* /*argv*/[])
         }
         while (SDL_PollEvent(&e)) handle(e);
         if (!running) break;
+        if (frameTouchScrolled && frameTouchWheelY != 0.0f) {
+            ImGuiIO& curIo = ImGui::GetIO();
+            curIo.AddMousePosEvent(frameTouchX, frameTouchY);
+            curIo.AddMouseWheelEvent(0.0f, frameTouchWheelY);
+        }
 
         controller->pump();
         if (background) {
