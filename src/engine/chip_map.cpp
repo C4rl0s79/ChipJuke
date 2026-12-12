@@ -76,10 +76,9 @@ CorePreference defaultCorePreference(std::uint8_t devId)
     case DEVID_SN76496: return {{FCC_MAME, FCC_MAXM}, {}};
     case DEVID_SAA1099: return {{FCC_MAME, FCC_VBEL}, {}};
     // Jawnie to, co libvgm wybralby domyslnie (pierwszy z listy) - odporne na zmiane kolejnosci.
-    // NES: NSFPlay z liniowym mikserem (OPT_NONLINEAR_MIXER=0 w vgm_decoder.cpp) - wierna emulacja DPCM
-    // (w MAME nes_apu.c jest blad kolejnosci bitow DPCM bit 7 przed 0..6, powodujacy metaliczny syk basu).
-    // MAME zostaje jako zapasowy (np. przy VGMPLAY_LIBVGM_STRICT_LICENSES=ON).
-    case DEVID_NES_APU: return {{FCC_NSFP, FCC_MAME}, {}};
+    // NES: MAME z liniowym mikserem (Square 1/2 = 100%, Triangle = 75%, glosny i gleboki bas DPCM jak na PC);
+    // NSFPlay zostaje jako zapasowy.
+    case DEVID_NES_APU: return {{FCC_MAME, FCC_NSFP}, {}};
     case DEVID_YM2413:  return {{FCC_EMU_, FCC_MAME}, {}};
     case DEVID_YM2151:  return {{FCC_NUKE, FCC_MAME}, {}};
     case DEVID_AY8910:  return {{FCC_EMU_, FCC_MAME}, {}};
