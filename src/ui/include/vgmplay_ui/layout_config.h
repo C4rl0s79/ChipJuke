@@ -52,10 +52,14 @@ struct CompactWindowGeometry {
     (void)playlistFontScale; // zmiana rozmiaru czcionki zmienia ilosc miesczacego sie tekstu, nigdy rozmiar panelu
 
     // Gorny pas: stala wysokosc niezalezna od skali czcionki (~23% wysokosci okna; na telefonie < 7" wiekszy bez dolnej belki).
+    // W trybie portretu (H > W, np. tablet pionowo) trzymamy gorny i dolny pas kompaktowo przy krawedziach,
+    // oddajac maksymalna powierzchnie w srodku na nuty (Tracker / Piano Roll).
+    const bool portrait = H > W * 1.05f;
     const float minForLines = (compactLh + 4.0f) + 12.5f * (compactLh + 2.0f) + 8.0f;
     const float topBarH = hideBottomScope
                               ? std::clamp(std::max(H * 0.36f, lh * 10.5f), lh * 10.0f, H * 0.42f)
-                              : std::clamp(std::max(H * 0.23f, minForLines), lh * 11.5f, H * 0.34f);
+                              : (portrait ? std::clamp(minForLines, lh * 10.0f, std::min(H * 0.22f, lh * 13.0f))
+                                          : std::clamp(std::max(H * 0.23f, minForLines), lh * 11.5f, H * 0.34f));
     const float innerW = std::max(1.0f, W - 3.0f * gap);
     const float minTransportW = std::min(innerW * 0.52f, lh * 26.0f);
     const float transportW = std::clamp(innerW * (1.0f - CompactLayoutConfig::TOP_BAR_PLAYLIST_SHARE),
@@ -78,8 +82,10 @@ struct CompactWindowGeometry {
 
     // Dolny pas: Info po lewej (szerokosc x1.5, wysokosc == dolny oscyloskop), Master Scope po prawej (wysokosc x0.5).
     const float classicScopeH = std::clamp(bodyH * 0.25f, lh * 5.0f, lh * 12.0f);
-    const float bottomH = std::clamp(classicScopeH * CompactLayoutConfig::SCOPE_HEIGHT_SCALE,
-                                     std::max(lh * 2.5f, compactLh * 4.2f), bodyH * 0.35f);
+    const float bottomH = portrait
+                              ? std::clamp(lh * 5.5f, std::max(lh * 3.5f, compactLh * 4.5f), std::min(H * 0.14f, lh * 7.5f))
+                              : std::clamp(classicScopeH * CompactLayoutConfig::SCOPE_HEIGHT_SCALE,
+                                           std::max(lh * 2.5f, compactLh * 4.2f), bodyH * 0.35f);
     const float classicLeftW = std::clamp(W * 0.32f * CompactLayoutConfig::CLASSIC_SIDE_PANEL_SCALE,
                                           lh * 11.0f, lh * 21.0f);
     const float infoW = std::clamp(classicLeftW * CompactLayoutConfig::INFO_WIDTH_SCALE,
@@ -105,13 +111,17 @@ struct CompactWindowGeometry {
                                                                     bool hideBottomScope = false) noexcept
 {
     CompactWindowGeometry g{};
+    const bool portrait = H > W * 1.05f;
     const float compactLh = lh * CompactLayoutConfig::FONT_SCALE;
     const float minForLines = (compactLh + 4.0f) + 9.0f * (compactLh + 2.0f) + 6.0f;
     // Na telefonach (< 7") usuwamy dolna belke EQ/Scope, powiekszamy gorny panel i obnizamy nuty do dolu.
+    // W trybie portretu (H > W, np. tablet pionowo) gorny i dolny pas sa kompaktowe przy krawedziach,
+    // a cala ogromna srodkowa przestrzen idzie na Piano Roll.
     const float maxTopShare = hideBottomScope ? 0.42f : ((W > H * 1.85f) ? 0.34f : 0.28f);
     const float topBarH = hideBottomScope
                               ? std::clamp(std::max(H * 0.36f, lh * 10.5f), lh * 10.0f, H * maxTopShare)
-                              : std::clamp(std::max(H * 0.22f, minForLines), lh * 9.5f, H * maxTopShare);
+                              : (portrait ? std::clamp(minForLines, lh * 9.5f, std::min(H * 0.20f, lh * 12.5f))
+                                          : std::clamp(std::max(H * 0.22f, minForLines), lh * 9.5f, H * maxTopShare));
     const float innerW = std::max(1.0f, W - 3.0f * gap);
     const float minTransportW = std::min(innerW * 0.50f, lh * 26.0f);
     const float transportW = std::clamp(innerW * (1.0f - CompactLayoutConfig::TOP_BAR_PLAYLIST_SHARE),
@@ -122,8 +132,10 @@ struct CompactWindowGeometry {
 
     const float bodyY = topBarH + 2.0f * gap;
     const float bodyH = std::max(1.0f, H - bodyY - statusH - 2.0f * gap - hintSpace);
-    const float eqH = hideBottomScope ? 0.0f
-                                      : std::clamp(H * 0.16f, lh * 4.5f, std::min(lh * 9.5f, bodyH * 0.32f));
+    const float eqH = hideBottomScope
+                          ? 0.0f
+                          : (portrait ? std::clamp(lh * 5.2f, lh * 4.2f, std::min(H * 0.12f, lh * 6.8f))
+                                      : std::clamp(H * 0.16f, lh * 4.5f, std::min(lh * 9.5f, bodyH * 0.32f)));
     const float trackerH = std::max(1.0f, bodyH - (hideBottomScope ? 0.0f : (eqH + gap)));
     const float fullW = std::max(1.0f, W - 2.0f * gap);
 
