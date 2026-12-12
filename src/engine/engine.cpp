@@ -106,6 +106,11 @@ struct Engine::Impl {
         bool hpfEnabled = false;
         std::uint32_t sampleRate = 48000;
 
+        // Zawsze aktywny 1-rzedowy DC blocker (~10 Hz): usuwa staly offset DC (np. NES DPCM 0..+127),
+        // nie wplywa na slyszalny bas (> 30 Hz) i zapobiega przesterowaniu DSP/Bluetooth na Androidzie.
+        float dcR = 0.99869f;
+        float dcX1[2] = {}, dcY1[2] = {};
+
         // HPF (2nd-order Butterworth RBJ biquad @ 180 Hz, -12 dB/oct)
         float hb0 = 1.0f, hb1 = 0.0f, hb2 = 0.0f, ha1 = 0.0f, ha2 = 0.0f;
         float hx1[2] = {}, hx2[2] = {}, hy1[2] = {}, hy2[2] = {};
@@ -120,6 +125,7 @@ struct Engine::Impl {
         void reset() noexcept
         {
             for (int c = 0; c < 2; ++c) {
+                dcX1[c] = dcY1[c] = 0.0f;
                 hx1[c] = hx2[c] = hy1[c] = hy2[c] = 0.0f;
                 x1[c] = x2[c] = y1[c] = y2[c] = lp[c] = 0.0f;
             }
@@ -129,6 +135,7 @@ struct Engine::Impl {
             sampleRate = srIn > 0 ? srIn : 48000u;
             const double sr = static_cast<double>(sampleRate);
             constexpr double kPi = 3.14159265358979323846;
+            dcR = static_cast<float>(std::exp(-2.0 * kPi * 10.0 / sr));
 
             // 2-rzedowy Butterworth HPF: fc = 180 Hz, Q = 1/sqrt(2) (-12 dB/okt)
             {
@@ -168,11 +175,15 @@ struct Engine::Impl {
         }
         void process(float* interleaved, std::uint32_t frames, ScopeBlock* sb) noexcept
         {
-            if (!hpfEnabled && lpfMode == LpfMode::Off) return;
             const bool doLpf = lpfMode != LpfMode::Off;
             for (std::uint32_t i = 0; i < frames; ++i) {
                 for (int c = 0; c < 2; ++c) {
                     float v = interleaved[2 * i + c];
+                    // Zawsze aktywny DC blocker (~10 Hz) - jak kondensator wyjsciowy na sprzecie (NES DPCM itp.).
+                    const float dcOut = v - dcX1[c] + dcR * dcY1[c];
+                    dcX1[c] = v;
+                    dcY1[c] = dcOut;
+                    v = dcOut;
                     if (hpfEnabled) {
                         const float hp = hb0 * v + hb1 * hx1[c] + hb2 * hx2[c] - ha1 * hy1[c] - ha2 * hy2[c];
                         hx2[c] = hx1[c]; hx1[c] = v;
