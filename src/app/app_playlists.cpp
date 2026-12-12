@@ -952,6 +952,10 @@ void AppController::playFolderTrack(const std::vector<ui::FolderTrackRef>& folde
     if (index >= folderTracks.size()) return;
     const bool net = options_.allowNetworkPaths || settings_.library.allowNetworkPaths;
     const ui::FolderTrackRef& target = folderTracks[index];
+    if (loader::isZipExtension(target.path)) {
+        inspectZipArchive(target.path);
+        return;
+    }
     if (!ui::isPathAllowed(target.path, net) || (!net && ui::isNetworkRedirected(target.path))) {
         postNotice(ui::tr(ui::Str::NtNonVgm), {}, true);
         return;

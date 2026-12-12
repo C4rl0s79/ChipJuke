@@ -309,7 +309,8 @@ void PlayerScreen::drawQuickFolders(NavInput& nav, const PlayerView& view, Playe
         return;
     }
 
-    const float addBtnW = ImGui::CalcTextSize("+").x + 8.0f * dpi;
+    const float addBtnW = std::max(ImGui::CalcTextSize("+").x + 8.0f * dpi,
+                                   isTouchScreen() ? lh * 1.9f : 0.0f);
     const float sbSpace = maxScr > 0 ? 5.0f * dpi : 2.0f * dpi;
     const int firstIdx = std::max(0, static_cast<int>(std::floor(quickScrollSmooth_)));
     const float subPx = (quickScrollSmooth_ - static_cast<float>(firstIdx)) * rowH;
@@ -626,7 +627,8 @@ void PlayerScreen::drawFolderTracks(NavInput& nav, const PlayerView& view, Playe
                            (!fr.ref.explicitSubtrack || fr.ref.subtrack == view.folderViewSubtrack);
         if (isSel) dl->AddRectFilled(a, b, col32(p.gridBar));
         else if (hover) dl->AddRectFilled(a, b, col32(p.gridBeat));
-        const ImU32 tc = col32(isCur ? p.playing : (hover ? p.accent : p.text));
+        const bool isZip = isZipExt(fr.ref.path);
+        const ImU32 tc = col32(isCur ? p.playing : ((hover || isZip) ? p.accent : p.text));
         char num[16];
         std::snprintf(num, sizeof num, "%c%d", isCur ? '>' : ' ', idx + 1);
         clippedText(dl, a.x + 2.0f * dpi, a.x + 2.0f * dpi + numW, ry + dpi, tc, num);
@@ -638,7 +640,8 @@ void PlayerScreen::drawFolderTracks(NavInput& nav, const PlayerView& view, Playe
             dl->AddText(ImVec2(b.x - lw - 3.0f * dpi, ry + dpi), tc, len.c_str());
             textRight = b.x - lenW;
         }
-        clippedText(dl, a.x + 2.0f * dpi + numW, textRight, ry + dpi, tc, fr.label.c_str());
+        const std::string displayLbl = isZip ? ("[ZIP] " + fr.label) : fr.label;
+        clippedText(dl, a.x + 2.0f * dpi + numW, textRight, ry + dpi, tc, displayLbl.c_str());
     }
     dl->PopClipRect();
 
@@ -657,7 +660,12 @@ void PlayerScreen::drawFolderTracks(NavInput& nav, const PlayerView& view, Playe
     if (hoverOrigIdx >= 0 && (isTouch ? touchTapReleased(dpi) : ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))) {
         nav.setFocus(Panel::Playlist);
         folderTrackSel_ = hoverOrigIdx;
-        actions.playFolderTrack(folderDisplayTracks_, static_cast<std::size_t>(hoverOrigIdx));
+        const FolderTrackRef& ref = folderDisplayTracks_[static_cast<std::size_t>(hoverOrigIdx)];
+        if (isZipExt(ref.path)) {
+            actions.inspectZipArchive(ref.path);
+        } else {
+            actions.playFolderTrack(folderDisplayTracks_, static_cast<std::size_t>(hoverOrigIdx));
+        }
     }
     if (hoverOrigIdx >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
         nav.setFocus(Panel::Playlist);
