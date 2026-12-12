@@ -1,7 +1,9 @@
 // vgmplay - audio_out: implementacja na miniaudio (jedyne miejsce z MINIAUDIO_IMPLEMENTATION).
 #include "vgmplay/audio_out.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <new>
 
@@ -146,6 +148,15 @@ Result<std::vector<EnumeratedDevice>> enumerate(ma_context& ctx, ma_backend back
 
 Result<std::vector<DeviceEntry>> listDevices(Config::Backend backend)
 {
+#if defined(__ANDROID__)
+    if (backend != Config::Backend::Null) {
+        return std::vector<DeviceEntry>{
+            DeviceEntry{"aaudio_f32", "AAudio (Float32)", true},
+            DeviceEntry{"aaudio_s16", "AAudio (PCM 16-bit)", false},
+            DeviceEntry{"opensl_s16", "OpenSL ES (PCM 16-bit)", false},
+        };
+    }
+#endif
     const ma_backend mb = toMaBackend(backend);
     ma_context ctx{};
     const ma_result res = ma_context_init(&mb, 1, nullptr, &ctx);
@@ -171,6 +182,7 @@ struct AudioOut::Impl {
     bool deviceInit = false;
     bool started = false;
     bool wasStarted = false;        // do reopen()
+    bool useS16 = false;            // Android: tryb PCM 16-bit (AAudio S16 / OpenSL ES)
     std::atomic<bool> stopRequested{false};
     std::atomic<bool> lost{false};
     std::atomic<bool> rerouted{false};
@@ -180,7 +192,22 @@ struct AudioOut::Impl {
     static void dataCallback(ma_device* dev, void* output, const void* /*input*/, ma_uint32 frames)
     {
         auto* self = static_cast<Impl*>(dev->pUserData);
-        self->ring->consume(static_cast<float*>(output), frames);
+        if (!self->useS16) {
+            self->ring->consume(static_cast<float*>(output), frames);
+            return;
+        }
+        auto* dst = static_cast<std::int16_t*>(output);
+        float tmp[256 * 2];
+        ma_uint32 done = 0;
+        while (done < frames) {
+            const ma_uint32 chunk = std::min<ma_uint32>(256u, frames - done);
+            self->ring->consume(tmp, chunk);
+            for (ma_uint32 i = 0; i < chunk * 2u; ++i) {
+                const float v = std::clamp(tmp[i], -1.0f, 1.0f);
+                dst[done * 2u + i] = static_cast<std::int16_t>(std::lrintf(v * 32767.0f));
+            }
+            done += chunk;
+        }
     }
 
     static void notificationCallback(const ma_device_notification* n)
@@ -240,11 +267,28 @@ Result<DeviceInfo> AudioOut::open(const Config& config)
 
     ma_backend backends[2] = {toMaBackend(config.backend), ma_backend_null};
     ma_uint32 backendCount = 1;
+    d.useS16 = false;
 #if defined(__ANDROID__)
+    bool androidVirtualMode = false;
     if (config.backend == Config::Backend::Default) {
-        backends[0] = ma_backend_aaudio;
-        backends[1] = ma_backend_opensl;
-        backendCount = 2;
+        if (config.deviceId == "opensl_s16") {
+            backends[0] = ma_backend_opensl;
+            backends[1] = ma_backend_aaudio;
+            backendCount = 2;
+            d.useS16 = true;
+            androidVirtualMode = true;
+        } else if (config.deviceId == "aaudio_s16") {
+            backends[0] = ma_backend_aaudio;
+            backends[1] = ma_backend_opensl;
+            backendCount = 2;
+            d.useS16 = true;
+            androidVirtualMode = true;
+        } else {
+            backends[0] = ma_backend_aaudio;
+            backends[1] = ma_backend_opensl;
+            backendCount = 2;
+            androidVirtualMode = (config.deviceId == "aaudio_f32");
+        }
     }
 #endif
     ma_result res = ma_context_init(backends, backendCount, nullptr, &d.context);
@@ -258,6 +302,11 @@ Result<DeviceInfo> AudioOut::open(const Config& config)
     bool useChosen = false;
     bool fellBack = false;
     bool found = false;
+#if defined(__ANDROID__)
+    if (androidVirtualMode) {
+        found = true;
+    } else
+#endif
     if (!config.deviceId.empty()) {
         auto devs = enumerate(d.context, d.context.backend);
         if (devs.ok()) {
@@ -276,7 +325,7 @@ Result<DeviceInfo> AudioOut::open(const Config& config)
 
     ma_device_config dc = ma_device_config_init(ma_device_type_playback);
     dc.playback.pDeviceID = useChosen ? &chosenId : nullptr;
-    dc.playback.format = ma_format_f32;
+    dc.playback.format = d.useS16 ? ma_format_s16 : ma_format_f32;
     dc.playback.channels = 2;
     dc.playback.shareMode = ma_share_mode_shared;
     dc.sampleRate = config.sampleRate;                     // 0 = natywna
