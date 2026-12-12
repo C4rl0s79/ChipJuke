@@ -242,8 +242,15 @@ void PlayerScreen::drawBrowser(NavInput& nav, const PlayerView& view, PlayerActi
     const float lx0 = x0 + 3.0f * dpi, lx1 = x0 + bw - 3.0f * dpi - 6.0f * dpi;
     dl->AddRectFilled(ImVec2(lx0, listTop), ImVec2(x0 + bw - 3.0f * dpi, listBottom), col32(withAlpha(p.panel, 0.6f)));
 
-    if (io.MouseWheel != 0.0f && ImGui::IsMouseHoveringRect(ImVec2(lx0, listTop), ImVec2(lx1, listBottom)))
-        browser_.scrollBy(-static_cast<int>(io.MouseWheel * 3.0f));
+    static float brwWheelAccum = 0.0f;
+    if (io.MouseWheel != 0.0f && ImGui::IsMouseHoveringRect(ImVec2(lx0, listTop), ImVec2(lx1, listBottom))) {
+        brwWheelAccum += io.MouseWheel * 3.0f;
+        const int steps = static_cast<int>(brwWheelAccum);
+        if (steps != 0) {
+            browser_.scrollBy(-steps);
+            brwWheelAccum -= static_cast<float>(steps);
+        }
+    }
 
     const bool marking = canMark(browser_.mode());
     int hoverRow = -1;

@@ -532,39 +532,72 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
         if (visRows[static_cast<std::size_t>(vi)] == setSel_) { selVisIdx = vi; break; }
     if (selVisIdx < setScroll_) setScroll_ = selVisIdx;
     if (selVisIdx >= setScroll_ + visCap) setScroll_ = selVisIdx - visCap + 1;
+    static float setWheelAccum = 0.0f;
     if (maxSetScroll > 0 && ImGui::IsMouseHoveringRect(ImVec2(x0, listTop), ImVec2(x0 + bw, listBottom)) && io.MouseWheel != 0.0f) {
-        setScroll_ -= static_cast<int>(io.MouseWheel);
+        setWheelAccum += io.MouseWheel * 1.5f;
+        const int steps = static_cast<int>(setWheelAccum);
+        if (steps != 0) {
+            setScroll_ -= steps;
+            setWheelAccum -= static_cast<float>(steps);
+        }
     }
     setScroll_ = std::clamp(setScroll_, 0, maxSetScroll);
 
+    const float stepBtnW = std::max(lh * 1.8f, 24.0f * dpi);
     float ry = listTop;
     dl->PushClipRect(ImVec2(x0 + 2.0f * dpi, listTop), ImVec2(x0 + bw - 2.0f * dpi, listBottom), true);
     for (int vi = setScroll_; vi < totalVis && vi < setScroll_ + visCap; ++vi) {
         const int i = visRows[static_cast<std::size_t>(vi)];
         const Row& r = rows[static_cast<std::size_t>(i)];
         const ImVec2 a(x0 + 3.0f * dpi, ry), b(x0 + bw - (maxSetScroll > 0 ? 8.0f : 3.0f) * dpi, ry + rowH);
+        const ImVec2 decA(valX0, ry + 2.0f * dpi), decB(valX0 + stepBtnW, ry + rowH - 2.0f * dpi);
+        const ImVec2 incA(valX1 - stepBtnW, ry + 2.0f * dpi), incB(valX1, ry + rowH - 2.0f * dpi);
         const bool hover = ImGui::IsMouseHoveringRect(a, b);
+        const bool decHov = r.adjustable && ImGui::IsMouseHoveringRect(decA, decB);
+        const bool incHov = r.adjustable && ImGui::IsMouseHoveringRect(incA, incB);
         if (hover && (isTouch ? touchTapReleased(dpi) : ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
             setSel_ = i;
             if (i == 10) openBindings(view);
             else if (i == 16) {
                 openPicker(BrowserMode::SelectFoldersRoot, view, actions, false);
             } else if (r.adjustable) {
-                const float mx = io.MousePos.x;
-                if (mx >= valX0) activateSetting(i, mx < (valX0 + valX1) * 0.5f ? -1 : +1, view, actions);
-                else if (isTouch) activateSetting(i, +1, view, actions);
+                if (decHov) activateSetting(i, -1, view, actions);
+                else if (incHov) activateSetting(i, +1, view, actions);
+                else {
+                    const float mx = io.MousePos.x;
+                    if (mx >= valX0) activateSetting(i, mx < (valX0 + valX1) * 0.5f ? -1 : +1, view, actions);
+                    else if (isTouch) activateSetting(i, +1, view, actions);
+                }
             }
         }
         // [E3-sec] kolko nie przelacza urzadzenia audio (0) ani sciezek sieciowych (8): przypadkowa zmiana jest kosztowna.
-        if (hover && r.adjustable && i != 0 && i != 8 && maxSetScroll == 0 && io.MouseWheel != 0.0f)
+        if (hover && r.adjustable && i != 0 && i != 8 && maxSetScroll == 0 && !isTouch && io.MouseWheel != 0.0f)
             changeSetting(i, io.MouseWheel > 0 ? +1 : -1, view, actions);
         const bool isSel = i == setSel_;
         if (isSel) dl->AddRectFilled(a, b, col32(p.cursorCell));
         const ImU32 tc = col32(isSel ? p.cursorText : p.text);
         const float ty = ry + (rowH - lh) * 0.5f;
         clippedText(dl, labelX, valX0 - 6.0f * dpi, ty, tc, tr(r.label));
-        std::string v = r.adjustable ? "<  " + r.value + "  >" : ((i == 10 || i == 16) ? "[ " + r.value + " ]" : r.value);
-        clippedText(dl, valX0, valX1, ty, col32(isSel ? p.cursorText : (r.adjustable ? p.accent : p.textDim)), v.c_str());
+        if (r.adjustable) {
+            dl->AddRectFilled(decA, decB, col32(decHov ? withAlpha(p.accent, 0.30f) : p.panelHeader));
+            dl->AddRect(decA, decB, col32(decHov ? p.focusBorder : p.border));
+            const ImVec2 lt = ImGui::CalcTextSize("<");
+            dl->AddText(ImVec2(decA.x + (stepBtnW - lt.x) * 0.5f, ty), col32(decHov ? p.accent : p.text), "<");
+
+            dl->AddRectFilled(incA, incB, col32(incHov ? withAlpha(p.accent, 0.30f) : p.panelHeader));
+            dl->AddRect(incA, incB, col32(incHov ? p.focusBorder : p.border));
+            const ImVec2 gt = ImGui::CalcTextSize(">");
+            dl->AddText(ImVec2(incA.x + (stepBtnW - gt.x) * 0.5f, ty), col32(incHov ? p.accent : p.text), ">");
+
+            const float midX0 = decB.x + 6.0f * dpi;
+            const float midX1 = incA.x - 6.0f * dpi;
+            const ImVec2 vt = ImGui::CalcTextSize(r.value.c_str());
+            const float vx = midX0 + std::max(0.0f, (midX1 - midX0 - vt.x) * 0.5f);
+            clippedText(dl, vx, midX1, ty, col32(isSel ? p.cursorText : p.accent), r.value.c_str());
+        } else {
+            std::string v = (i == 10 || i == 16) ? "[ " + r.value + " ]" : r.value;
+            clippedText(dl, valX0, valX1, ty, col32(isSel ? p.cursorText : p.textDim), v.c_str());
+        }
         ry += rowH;
     }
     dl->PopClipRect();

@@ -318,7 +318,8 @@ int main(int /*argc*/, char* /*argv*/[])
                 const float dy = py - touchLastY;
                 ImGuiIO& curIo = ImGui::GetIO();
                 curIo.AddMousePosEvent(px, py);
-                curIo.AddMouseWheelEvent(0.0f, dy / (22.0f * dpiScale));
+                // Zsynchronizowane z ruchem palca (1:1 bez ospalego przewijania).
+                curIo.AddMouseWheelEvent(0.0f, dy / (12.0f * dpiScale));
                 touchLastY = py;
                 settle = 12;
                 return;

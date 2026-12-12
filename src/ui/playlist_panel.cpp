@@ -295,10 +295,14 @@ void PlayerScreen::drawQuickFolders(NavInput& nav, const PlayerView& view, Playe
     quickScroll_ = static_cast<int>(std::lround(quickScrollTarget_));
     const float qDt = std::clamp(io.DeltaTime, 0.0f, 0.1f);
     if (qDt > 0.0f) {
-        const float alpha = 1.0f - std::exp(-qDt * 10.0f);
-        quickScrollSmooth_ += (quickScrollTarget_ - quickScrollSmooth_) * alpha;
-        if (std::fabs(quickScrollTarget_ - quickScrollSmooth_) < 0.005f)
+        if (isTouchScreen()) {
             quickScrollSmooth_ = quickScrollTarget_;
+        } else {
+            const float alpha = 1.0f - std::exp(-qDt * 10.0f);
+            quickScrollSmooth_ += (quickScrollTarget_ - quickScrollSmooth_) * alpha;
+            if (std::fabs(quickScrollTarget_ - quickScrollSmooth_) < 0.005f)
+                quickScrollSmooth_ = quickScrollTarget_;
+        }
     } else {
         quickScrollSmooth_ = quickScrollTarget_;
     }
@@ -583,10 +587,14 @@ void PlayerScreen::drawFolderTracks(NavInput& nav, const PlayerView& view, Playe
     folderTrackScroll_ = static_cast<int>(std::lround(folderTrackScrollTarget_));
     const float fDt = std::clamp(io.DeltaTime, 0.0f, 0.1f);
     if (fDt > 0.0f) {
-        const float alpha = 1.0f - std::exp(-fDt * 10.0f);
-        folderTrackScrollSmooth_ += (folderTrackScrollTarget_ - folderTrackScrollSmooth_) * alpha;
-        if (std::fabs(folderTrackScrollTarget_ - folderTrackScrollSmooth_) < 0.005f)
+        if (isTouchScreen()) {
             folderTrackScrollSmooth_ = folderTrackScrollTarget_;
+        } else {
+            const float alpha = 1.0f - std::exp(-fDt * 10.0f);
+            folderTrackScrollSmooth_ += (folderTrackScrollTarget_ - folderTrackScrollSmooth_) * alpha;
+            if (std::fabs(folderTrackScrollTarget_ - folderTrackScrollSmooth_) < 0.005f)
+                folderTrackScrollSmooth_ = folderTrackScrollTarget_;
+        }
     } else {
         folderTrackScrollSmooth_ = folderTrackScrollTarget_;
     }
@@ -1211,10 +1219,14 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
         plScrollSmooth_ = plScrollTarget_;
         plScrollInit_ = true;
     } else {
-        const float alpha = 1.0f - std::exp(-pDt * 10.0f);
-        plScrollSmooth_ += (plScrollTarget_ - plScrollSmooth_) * alpha;
-        if (std::fabs(plScrollTarget_ - plScrollSmooth_) < 0.005f)
+        if (isTouchScreen()) {
             plScrollSmooth_ = plScrollTarget_;
+        } else {
+            const float alpha = 1.0f - std::exp(-pDt * 10.0f);
+            plScrollSmooth_ += (plScrollTarget_ - plScrollSmooth_) * alpha;
+            if (std::fabs(plScrollTarget_ - plScrollSmooth_) < 0.005f)
+                plScrollSmooth_ = plScrollTarget_;
+        }
     }
     plScrollSmooth_ = std::clamp(plScrollSmooth_, 0.0f, static_cast<float>(maxScroll));
 
