@@ -17,6 +17,9 @@
 #include <windows.h>
 #else
 #include <thread>
+#if defined(__ANDROID__)
+#include <sys/resource.h>
+#endif
 #endif
 
 #include "vgmplay/channel_scopes.hpp"
@@ -28,7 +31,11 @@ namespace vgmplay::engine {
 namespace {
 
 constexpr std::uint32_t kFadeMs = 5;            // mikro-fade po Load/Seek/Play i przed Pause
+#if defined(__ANDROID__)
+constexpr std::uint32_t kTargetBufferMs = 120;  // wiekszy zapas na Androidzie przeciw jitterowi schedulera/BT
+#else
 constexpr std::uint32_t kTargetBufferMs = 60;   // ile audio trzymamy w PcmRing
+#endif
 constexpr std::uint32_t kMaxBlocksPerPass = 8;  // tyle blokow renderu miedzy sprawdzeniami komend
 constexpr std::uint32_t kLoopWaitMs = 2;
 // Budzet czasu na synchronizacje kopii kanalowych w jednej iteracji petli (tworzenie/przewiniecie).
@@ -887,6 +894,9 @@ void Engine::run()
 {
 #if defined(_WIN32)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+#elif defined(__ANDROID__)
+    // ANDROID_PRIORITY_AUDIO (-16): trzyma watek renderu na szybkim rdzeniu CPU (bez dlawienia na big.LITTLE).
+    setpriority(PRIO_PROCESS, 0, -16);
 #endif
     impl_->loop();
 }

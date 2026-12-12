@@ -39,7 +39,8 @@ endif()
 if(ANDROID)
     # Na ARM64 char jest domyslnie unsigned (inaczej niz na x86/x64); wymuszamy signed char globalnie
     # (rowniez dla libvgm/GME/SID/UPSE), zeby zachowanie emulatorow bylo identyczne jak na PC.
-    add_compile_options(-fsigned-char)
+    # Dodatkowo -O3 w buildach Release/RelWithDebInfo dla pelnej wektoryzacji NEON w emulatorach (Nuked OPM itp.).
+    add_compile_options(-fsigned-char $<$<NOT:$<CONFIG:Debug>>:-O3>)
 endif()
 
 # ---------------------------------------------------------------------------
