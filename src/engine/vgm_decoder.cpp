@@ -499,6 +499,11 @@ private:
 
         // Konfiguracja petli/wyciszenia/ciszy.
         PlayerA::Config pc = pa_->GetConfiguration();
+#if defined(__ANDROID__)
+        // Zapas ~3 dB przed SampleConv_toS32 (ktory twardo obcina przy +-1.0) - zapobiega przesterom
+        // na glosnych utworach wieloukladowych i plikach z volGain > 1.0 na Androidzie.
+        pc.masterVol = 0xB504; // ~0.7071 (-3 dB)
+#endif
         pc.loopCount = tap_ ? tap_->GetModifiedLoopCount(cfg_.loopCount) : cfg_.loopCount;
         pc.fadeSmpls = static_cast<UINT32>(static_cast<std::uint64_t>(cfg_.sampleRate) * cfg_.fadeMs / 1000u);
         // Cisza koncowa tylko dla utworow bez petli (po wyciszeniu petli konczymy od razu).
