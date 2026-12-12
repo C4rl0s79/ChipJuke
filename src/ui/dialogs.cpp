@@ -278,6 +278,7 @@ void PlayerScreen::activateSetting(int row, int dir, const PlayerView& view, Pla
 void PlayerScreen::applyModal(const NavEvent& ev, const PlayerView& view, PlayerActions& actions)
 {
     if (bindingsOpen_) { applyBindings(ev, view, actions); return; }
+    if (dlg_.kind == DlgKind::None && browser_.isOpen()) { applyBrowser(ev, view, actions); return; }   // [E4]
     if (settingsOpen_ && dlg_.kind != DlgKind::NetworkConfirm && dlg_.kind != DlgKind::SetFoldersRoot) {
         const std::vector<int> visRows = settingsRowsForTab(setTab_);
         auto posInVis = [&]() -> int {
@@ -328,7 +329,6 @@ void PlayerScreen::applyModal(const NavEvent& ev, const PlayerView& view, Player
         }
         return;
     }
-    if (dlg_.kind == DlgKind::None && browser_.isOpen()) { applyBrowser(ev, view, actions); return; }   // [E4]
     if (ev.repeat && ev.action != Action::Up && ev.action != Action::Down) return;
     switch (ev.action) {
     case Action::Back:
@@ -388,8 +388,8 @@ void PlayerScreen::drawModal(NavInput& nav, const PlayerView& view, PlayerAction
                               dlg_.kind == DlgKind::FolderTrackMenu || dlg_.kind == DlgKind::SelectPlaylist);
     if (!isPopupMenu) dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), col32(p.overlay));
     if (bindingsOpen_) drawBindings(nav, view, actions, W, H);
-    else if (settingsOpen_ && dlg_.kind != DlgKind::NetworkConfirm && dlg_.kind != DlgKind::SetFoldersRoot) drawSettings(view, actions, W, H);
     else if (dlg_.kind == DlgKind::None && browser_.isOpen()) drawBrowser(nav, view, actions, W, H);   // [E4]
+    else if (settingsOpen_ && dlg_.kind != DlgKind::NetworkConfirm && dlg_.kind != DlgKind::SetFoldersRoot) drawSettings(view, actions, W, H);
     else drawDialog(view, actions, W, H);
     ImGui::End();
 }

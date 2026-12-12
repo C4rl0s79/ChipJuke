@@ -840,7 +840,7 @@ void PlayerScreen::drawPlaylist(NavInput& nav, const PlayerView& view, PlayerAct
 
     // W ukladzie Compact (gorny pas): [Foldery ~36%] | [Utwory z katalogu ~32%] | [Wlasciwa playlista ~32%].
     // W ukladzie Classic: zakladki [Katalog] | [Playlista].
-    const bool sideBySide = compact && w >= baseLh * 24.0f;
+    const bool sideBySide = compact && w >= lh * 24.0f;
     const bool hasLists = pl != nullptr;
     auto viaPad = [&] { return navActivated_ && nav.lastInputWasPad(); };
     const float bodyTop = wp.y + bar + 2.0f * dpi + filterBarH;
