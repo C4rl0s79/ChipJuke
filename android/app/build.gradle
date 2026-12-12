@@ -5,6 +5,9 @@ plugins {
 def vcpkgRoot = System.getenv("VCPKG_ROOT") ?: ""
 def sdlJavaDir = System.getenv("SDL3_JAVA_DIR") ?: "${rootDir}/sdl3-java"
 
+def ciRunNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+def releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_FILE") ?: ""
+
 android {
     namespace = "com.chipjuke.app"
     compileSdk = 35
@@ -14,7 +17,7 @@ android {
         applicationId = "com.chipjuke.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 140
+        versionCode = 140000 + ciRunNumber
         versionName = "1.4.0"
 
         ndk {
@@ -39,10 +42,24 @@ android {
         }
     }
 
+    signingConfigs {
+        release {
+            if (!releaseKeystorePath.isEmpty() && file(releaseKeystorePath).exists()) {
+                storeFile = file(releaseKeystorePath)
+                storeType = "PKCS12"
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASS") ?: ""
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "chipjuke"
+                keyPassword = System.getenv("ANDROID_KEY_PASS") ?: ""
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled = false
-            signingConfig = signingConfigs.debug
+            signingConfig = (!releaseKeystorePath.isEmpty() && file(releaseKeystorePath).exists())
+                ? signingConfigs.release
+                : signingConfigs.debug
         }
         debug {
             jniDebuggable = true

@@ -11,6 +11,11 @@
 
 #include <imgui.h>
 
+#if defined(__ANDROID__)
+#include <SDL3/SDL_system.h>
+#include <jni.h>
+#endif
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -45,12 +50,13 @@ std::vector<int> settingsRowsForTab(int tab)
     return out;
 }
 constexpr std::uint32_t kFccNuked = 0x4E554B45u; // 'NUKE'
+constexpr std::uint32_t kFccMame  = 0x4D414D45u; // 'MAME'
 
 bool isYm2151Nuked(const std::vector<CoreChoice>& cores)
 {
     for (const CoreChoice& c : cores)
-        if (c.type == ChipType::YM2151 && c.instance == 0) return c.coreId == kFccNuked;
-    return false;
+        if (c.type == ChipType::YM2151 && c.instance == 0) return c.coreId != kFccMame;
+    return true; // domyslny rdzen w chip_map.cpp to Nuked OPM
 }
 
 void setYm2151Nuked(std::vector<CoreChoice>& cores, bool nuked)
@@ -58,11 +64,66 @@ void setYm2151Nuked(std::vector<CoreChoice>& cores, bool nuked)
     cores.erase(std::remove_if(cores.begin(), cores.end(),
                                [](const CoreChoice& c) { return c.type == ChipType::YM2151; }),
                 cores.end());
-    if (nuked) {
-        cores.push_back(CoreChoice{ChipType::YM2151, 0, kFccNuked});
-        cores.push_back(CoreChoice{ChipType::YM2151, 1, kFccNuked});
+    if (!nuked) {
+        cores.push_back(CoreChoice{ChipType::YM2151, 0, kFccMame});
+        cores.push_back(CoreChoice{ChipType::YM2151, 1, kFccMame});
     }
 }
+
+#if defined(__ANDROID__)
+void androidStartSelfUpdate()
+{
+    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!env || !activity) return;
+    if (jclass cls = env->GetObjectClass(activity)) {
+        if (jmethodID mid = env->GetMethodID(cls, "startSelfUpdate", "()V"))
+            env->CallVoidMethod(activity, mid);
+        env->DeleteLocalRef(cls);
+    }
+    env->DeleteLocalRef(activity);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+}
+
+bool androidUpdateBusy()
+{
+    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!env || !activity) return false;
+    bool busy = false;
+    if (jclass cls = env->GetObjectClass(activity)) {
+        if (jmethodID mid = env->GetMethodID(cls, "isUpdateBusy", "()Z"))
+            busy = env->CallBooleanMethod(activity, mid) != JNI_FALSE;
+        env->DeleteLocalRef(cls);
+    }
+    env->DeleteLocalRef(activity);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return busy;
+}
+
+std::string androidUpdateStatus()
+{
+    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!env || !activity) return {};
+    std::string out;
+    if (jclass cls = env->GetObjectClass(activity)) {
+        if (jmethodID mid = env->GetMethodID(cls, "getUpdateStatus", "()Ljava/lang/String;")) {
+            if (auto jstr = static_cast<jstring>(env->CallObjectMethod(activity, mid))) {
+                if (const char* utf = env->GetStringUTFChars(jstr, nullptr)) {
+                    out.assign(utf);
+                    env->ReleaseStringUTFChars(jstr, utf);
+                }
+                env->DeleteLocalRef(jstr);
+            }
+        }
+        env->DeleteLocalRef(cls);
+    }
+    env->DeleteLocalRef(activity);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return out;
+}
+#endif
 
 float stepPanelFontScale(float cur, int dir)
 {
@@ -631,6 +692,38 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
         }
         clippedText(dl, labelX, x0 + bw - 8.0f * dpi, y0 + bh - lh * 1.4f, col32(p.textDim), tr(Str::SetHint));
     }
+#if defined(__ANDROID__)
+    else {
+        const float uy0 = listBottom + 3.0f * dpi;
+        const float uy1 = y0 + bh - 3.0f * dpi;
+        const bool busy = androidUpdateBusy();
+        const std::string status = androidUpdateStatus();
+        const char* btnLbl = busy
+            ? (lang() == Lang::Pl ? "Pobieranie..." : "Updating...")
+            : (lang() == Lang::Pl ? "Aktualizuj APK" : "Update APK");
+        const ImVec2 bs = ImGui::CalcTextSize(btnLbl);
+        const float btnW = std::min(bw * 0.48f, bs.x + 18.0f * dpi);
+        const ImVec2 ba(labelX, uy0), bb(labelX + btnW, uy1);
+        const bool bhov = !busy && ImGui::IsMouseHoveringRect(ba, bb);
+        dl->AddRectFilled(ba, bb, col32(busy ? p.panelHeader : (bhov ? withAlpha(p.accent, 0.30f) : p.panel)));
+        dl->AddRect(ba, bb, col32(busy ? p.border : (bhov ? p.focusBorder : p.accent)));
+        dl->AddText(ImVec2(ba.x + std::max(4.0f * dpi, (btnW - bs.x) * 0.5f),
+                           ba.y + (bb.y - ba.y - bs.y) * 0.5f),
+                    col32(busy ? p.textDim : p.accent), btnLbl);
+        if (bhov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            androidStartSelfUpdate();
+        }
+        const float stX0 = bb.x + 8.0f * dpi;
+        const float stX1 = x0 + bw - 10.0f * dpi;
+        if (stX1 > stX0 + 20.0f * dpi) {
+            const std::string txt = status.empty()
+                ? (lang() == Lang::Pl ? "GitHub Releases (zachowuje ustawienia)" : "GitHub Releases (keeps settings)")
+                : status;
+            clippedText(dl, stX0, stX1, ba.y + (bb.y - ba.y - lh) * 0.5f,
+                        col32(status.empty() ? p.textDim : p.text), txt.c_str());
+        }
+    }
+#endif
 }
 
 void PlayerScreen::drawDialog(const PlayerView& view, PlayerActions& actions, float W, float H)
