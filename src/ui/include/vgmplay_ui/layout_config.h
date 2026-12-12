@@ -94,7 +94,10 @@ struct CompactWindowGeometry {
     CompactWindowGeometry g{};
     const float compactLh = lh * CompactLayoutConfig::FONT_SCALE;
     const float minForLines = (compactLh + 4.0f) + 9.0f * (compactLh + 2.0f) + 6.0f;
-    const float topBarH = std::clamp(std::max(H * 0.20f, minForLines), lh * 9.5f, H * 0.28f);
+    // Na szerokich telefonach (19.6:9) dajemy gornemu paskowi nieco wiecej miejsca (do 34% H),
+    // zeby zmiescic wszystkie przyciski transportu i liste utworow bez sciskania.
+    const float maxTopShare = (W > H * 1.85f) ? 0.34f : 0.28f;
+    const float topBarH = std::clamp(std::max(H * 0.22f, minForLines), lh * 9.5f, H * maxTopShare);
     const float innerW = std::max(1.0f, W - 3.0f * gap);
     const float minTransportW = std::min(innerW * 0.50f, lh * 26.0f);
     const float transportW = std::clamp(innerW * (1.0f - CompactLayoutConfig::TOP_BAR_PLAYLIST_SHARE),
