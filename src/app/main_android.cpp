@@ -184,7 +184,9 @@ int main(int /*argc*/, char* /*argv*/[])
         return 1;
     }
     SDL_GL_MakeCurrent(window, glCtx);
-    SDL_GL_SetSwapInterval(1);
+    // Wylaczamy blokujacy VSync EGL (na Xiaomi HyperOS DFPS potrafi zrzucic eglSwapBuffers do 5 Hz)
+    // i utrzymujemy stale 120 FPS precyzyjnym frame-pacerem ponizej.
+    SDL_GL_SetSwapInterval(0);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -395,6 +397,7 @@ int main(int /*argc*/, char* /*argv*/[])
     };
 
     while (running) {
+        const std::uint64_t frameStartNs = SDL_GetTicksNS();
         const bool animating = screen.wantsAnimation(controller->view()) || nav.anyHeld() || settle > 0;
         SDL_Event e;
         frameTouchScrolled = false;
@@ -441,6 +444,14 @@ int main(int /*argc*/, char* /*argv*/[])
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         SDL_GL_SwapWindow(window);
+
+        if (animating) {
+            constexpr std::uint64_t kTargetFrameNs = 8333333ull; // 120 FPS
+            const std::uint64_t elapsedNs = SDL_GetTicksNS() - frameStartNs;
+            if (elapsedNs < kTargetFrameNs) {
+                SDL_DelayNS(kTargetFrameNs - elapsedNs);
+            }
+        }
 
         ++fpsFrames;
         const std::uint64_t t = SDL_GetTicks();

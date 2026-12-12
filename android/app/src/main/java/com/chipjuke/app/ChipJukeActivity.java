@@ -13,7 +13,10 @@ import android.os.Environment;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Display;
+import android.view.Surface;
+import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
@@ -89,6 +92,35 @@ public class ChipJukeActivity extends SDLActivity {
         lp.preferredDisplayModeId = best.getModeId();
         lp.preferredRefreshRate = best.getRefreshRate();
         getWindow().setAttributes(lp);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            View root = getWindow().getDecorView();
+            final float targetHz = best.getRefreshRate();
+            root.post(() -> applySurfaceFrameRate(root, targetHz));
+        }
+    }
+
+    private void applySurfaceFrameRate(View view, float hz) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || view == null) return;
+        if (view instanceof SurfaceView) {
+            Surface s = ((SurfaceView) view).getHolder().getSurface();
+            if (s != null && s.isValid()) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        s.setFrameRate(hz, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                            Surface.CHANGE_FRAME_RATE_ALWAYS);
+                    } else {
+                        s.setFrameRate(hz, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        } else if (view instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) view;
+            for (int i = 0; i < vg.getChildCount(); ++i) {
+                applySurfaceFrameRate(vg.getChildAt(i), hz);
+            }
+        }
     }
 
     @Override
