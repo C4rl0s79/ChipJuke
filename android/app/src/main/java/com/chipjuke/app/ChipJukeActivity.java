@@ -22,6 +22,8 @@ import org.json.JSONObject;
 import org.libsdl.app.SDLActivity;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -115,7 +117,6 @@ public class ChipJukeActivity extends SDLActivity {
     }
 
     private void runSelfUpdate() {
-        PackageInstaller.Session session = null;
         try {
             HttpURLConnection apiConn = (HttpURLConnection) new URL(RELEASE_API_URL).openConnection();
             apiConn.setConnectTimeout(15000);
@@ -189,15 +190,10 @@ public class ChipJukeActivity extends SDLActivity {
             long totalBytes = dlConn.getContentLengthLong();
             if (totalBytes <= 0) totalBytes = expectedSize;
 
-            PackageInstaller pi = getPackageManager().getPackageInstaller();
-            PackageInstaller.SessionParams params =
-                new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-            if (totalBytes > 0) params.setSize(totalBytes);
-            int sessionId = pi.createSession(params);
-            session = pi.openSession(sessionId);
-
+            File outFile = new File(getCacheDir(), ApkFileProvider.FILE_NAME);
+            File tmpFile = new File(getCacheDir(), ApkFileProvider.FILE_NAME + ".part");
             try (InputStream in = dlConn.getInputStream();
-                 OutputStream out = session.openWrite("chipjuke_update", 0, totalBytes > 0 ? totalBytes : -1)) {
+                 OutputStream out = new FileOutputStream(tmpFile)) {
                 byte[] buf = new byte[32768];
                 long done = 0;
                 int lastPct = -1;
@@ -216,26 +212,31 @@ public class ChipJukeActivity extends SDLActivity {
                         updateStatus = String.format("Pobieranie: %.1f MB", done / 1048576.0);
                     }
                 }
-                session.fsync(out);
+                out.flush();
             }
             dlConn.disconnect();
+            if (outFile.exists()) outFile.delete();
+            if (!tmpFile.renameTo(outFile)) {
+                updateStatus = "Blad zapisu pliku aktualizacji";
+                updateBusy = false;
+                return;
+            }
 
             updateStatus = "Uruchamianie instalatora...";
-            Intent cbIntent = new Intent(this, ChipJukeActivity.class);
-            cbIntent.setAction(ACTION_INSTALL_RESULT);
-            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                flags |= PendingIntent.FLAG_MUTABLE;
-            }
-            PendingIntent piCb = PendingIntent.getActivity(this, sessionId, cbIntent, flags);
-            session.commit(piCb.getIntentSender());
-            session.close();
-            session = null;
+            updateBusy = false;
+            runOnUiThread(() -> {
+                try {
+                    Intent install = new Intent(Intent.ACTION_VIEW);
+                    install.setDataAndType(ApkFileProvider.getUpdateUri(),
+                        "application/vnd.android.package-archive");
+                    install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(install);
+                    updateStatus = "Potwierdz aktualizacje w oknie systemu";
+                } catch (Exception e) {
+                    updateStatus = "Blad uruchomienia instalatora: " + e.getMessage();
+                }
+            });
         } catch (Exception e) {
-            if (session != null) {
-                try { session.abandon(); } catch (Exception ignored) {}
-                try { session.close(); } catch (Exception ignored) {}
-            }
             updateStatus = "Blad aktualizacji: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
             updateBusy = false;
         }
