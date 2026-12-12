@@ -327,8 +327,8 @@ void PlayerScreen::drawQuickFolders(NavInput& nav, const PlayerView& view, Playe
         const bool inClip = io.MousePos.y >= listTop && io.MousePos.y <= listBottom;
         const bool isDrive = item.kind == QuickItemKind::Drive;
         const bool isGroupFile = item.kind == QuickItemKind::M3u || item.kind == QuickItemKind::Mo3;
-        // Folder z plikami muzycznymi NIE otwiera sie przy kliknieciu (nawet gdy ma podfoldery lub .m3u) - od razu laduje i gra.
-        const bool opensDir = isDrive || (item.kind == QuickItemKind::Folder && item.hasSubdirs && !item.hasMusic);
+        // Folder bez bezposrednich plikow muzycznych (pusty, z podfolderami lub plikami .zip) zawsze otwiera sie przy kliknieciu.
+        const bool opensDir = isDrive || (item.kind == QuickItemKind::Folder && !item.hasMusic);
         // Prawy mini-przycisk: ">" (wejdz w podfoldery) dla folderu z muzyka i podfolderami; "+" dla kontenera bez muzyki.
         const bool showOpenBtn = item.kind == QuickItemKind::Folder && item.hasSubdirs && item.hasMusic;
         const bool showAddBtn = item.kind == QuickItemKind::Folder && !item.hasMusic;
