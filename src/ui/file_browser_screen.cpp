@@ -398,7 +398,7 @@ void PlayerScreen::drawBrowser(NavInput& nav, const PlayerView& view, PlayerActi
             finishBrowser(browser_.useHere(), view, actions);
         break;
     case BrowserMode::SelectFoldersRoot:
-        if (flow.button(tr(Str::BrwBtnSelectHere), hasHere))
+        if (flow.button(tr(Str::BrwBtnSelectHere), hasHere, hasHere))
             finishBrowser(browser_.useHere(), view, actions);
         break;
     case BrowserMode::ExportM3u:

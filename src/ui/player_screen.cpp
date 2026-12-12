@@ -589,10 +589,10 @@ void PlayerScreen::frame(NavInput& nav, const PlayerView& view, PlayerActions& a
     // Okno modalne: panele nie dostaja myszy (pozycja poza ekranem, brak klikniec), dialog ja odzyskuje.
     if (view.zip.installedSerial != lastZipInstalledSerial_) {
         lastZipInstalledSerial_ = view.zip.installedSerial;
-        quickDirInit_ = false;
-        if (!view.zip.installedDir.empty()) {
-            loadQuickFolders(view.zip.installedDir.parent_path(), view);
-            requestFolderTracks(view.zip.installedDir, view);
+        // Nie przenosimy uzytkownika z biezacego katalogu (np. Download), zeby mogl wygodnie
+        // zainstalowac wiele archiwow ZIP pod rzad. Odswiezamy tylko widok, jesli akurat patrzy na katalog kolekcji.
+        if (!view.zip.installedDir.empty() && quickDir_ == view.zip.installedDir.parent_path()) {
+            loadQuickFolders(quickDir_, view);
         }
     }
     if (view.zip.readyToInstall && view.zip.serial != lastZipSerial_) {
