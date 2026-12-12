@@ -288,7 +288,9 @@ Result<DeviceInfo> AudioOut::open(const Config& config)
     dc.performanceProfile = ma_performance_profile_conservative;
     dc.aaudio.usage = ma_aaudio_usage_media;
     dc.aaudio.contentType = ma_aaudio_content_type_music;
+    dc.aaudio.allowedCapturePolicy = ma_aaudio_allow_capture_by_all;
     dc.aaudio.noAutoStartAfterReroute = MA_TRUE;
+    dc.aaudio.enableCompatibilityWorkarounds = MA_TRUE;
 #else
     dc.performanceProfile = ma_performance_profile_low_latency;
 #endif

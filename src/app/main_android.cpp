@@ -297,6 +297,7 @@ int main(int /*argc*/, char* /*argv*/[])
 
         // Gest przewijania palcem w pionie -> MouseWheel (z tlumieniem przypadkowego klikniecia).
         if (e.type == SDL_EVENT_FINGER_DOWN) {
+            background = false;
             if (activeFinger == 0) {
                 int winW = 1, winH = 1;
                 SDL_GetWindowSize(window, &winW, &winH);
@@ -363,14 +364,19 @@ int main(int /*argc*/, char* /*argv*/[])
         case SDL_EVENT_TERMINATING:
             running = false;
             break;
-        case SDL_EVENT_WILL_ENTER_BACKGROUND:
+        case SDL_EVENT_DID_ENTER_BACKGROUND:
         case SDL_EVENT_WINDOW_MINIMIZED:
             background = true;
             break;
         case SDL_EVENT_DID_ENTER_FOREGROUND:
         case SDL_EVENT_WINDOW_RESTORED:
         case SDL_EVENT_WINDOW_SHOWN:
-            background = false;
+        case SDL_EVENT_WINDOW_EXPOSED:
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            if (background) {
+                background = false;
+                SDL_GL_MakeCurrent(window, glCtx);
+            }
             break;
         case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
         case SDL_EVENT_WINDOW_RESIZED:
