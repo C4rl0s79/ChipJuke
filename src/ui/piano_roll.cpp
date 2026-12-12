@@ -435,12 +435,17 @@ void PlayerScreen::drawPianoRoll(NavInput& nav, const PlayerView& view, PlayerAc
                 drawFocusRing(dl, ImVec2(cardA.x + dpi, cardA.y + dpi), ImVec2(cardB.x - dpi, cardB.y - dpi), dpi);
             }
 
-            // Przycisk/znacznik Solo (S) w prawym gornym rogu karty (na dotyku zawsze klikalny przycisk S).
+            // Przycisk/znacznik Solo (S) po prawej stronie karty (na dotyku duzy przycisk na cala wysokosc karty).
             const bool touch = isTouchScreen();
-            const float soloBtnW = std::max(ImGui::CalcTextSize("S").x + 10.0f * dpi, lh * 1.25f);
-            const float soloBtnH = std::min(grid.laneH - 4.0f * dpi, std::max(lh + 2.0f * dpi, lh * 1.15f));
-            const ImVec2 sBtnA(cardB.x - soloBtnW - 3.0f * dpi, cardA.y + 2.0f * dpi);
-            const ImVec2 sBtnB(cardB.x - 3.0f * dpi, cardA.y + 2.0f * dpi + soloBtnH);
+            const float cardW = cardB.x - cardA.x;
+            const float soloBtnW = touch
+                ? std::clamp(cardW * 0.28f, std::max(lh * 1.9f, 26.0f * dpi), lh * 2.8f)
+                : std::max(ImGui::CalcTextSize("S").x + 10.0f * dpi, lh * 1.25f);
+            const float soloBtnH = touch
+                ? std::max(lh, (cardB.y - cardA.y) - 4.0f * dpi)
+                : std::min(grid.laneH - 4.0f * dpi, std::max(lh + 2.0f * dpi, lh * 1.15f));
+            const ImVec2 sBtnA(cardB.x - soloBtnW - 2.0f * dpi, cardA.y + 2.0f * dpi);
+            const ImVec2 sBtnB(cardB.x - 2.0f * dpi, cardA.y + 2.0f * dpi + soloBtnH);
             const bool soloBtnHov = touch && cardHover && ImGui::IsMouseHoveringRect(sBtnA, sBtnB);
 
             // Klikniecie karty:

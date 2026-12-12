@@ -1610,8 +1610,9 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
     // [E4] Kolumny sa 2x szersze niz w E3; gdy ich suma nie miesci sie w panelu, wszystkie (oscyloskopy, naglowki
     // M/S, wzorzec) przewijaja sie poziomo razem (colScroll_, piksele), a numery wierszy zostaja z lewej.
     const bool showFx = view.patternHasEffects;
+    const bool touchTracker = isTouchScreen();
     const float rowH = lh + 2.0f * dpi;
-    const float headH = lh + 4.0f * dpi;
+    const float headH = touchTracker ? std::max(lh * 1.95f, 28.0f * dpi) : (lh + 4.0f * dpi);
     const float devH = lh + 2.0f * dpi;
     const int cellChars = showFx ? kCellCharsFx : kCellCharsNoFx;
     int digits = 2;
@@ -1875,9 +1876,10 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
         else std::snprintf(hd, sizeof hd, "CH%d", ch + 1);
         dl->AddRectFilled(ImVec2(cx, headTop), ImVec2(x1, headTop + headH),
                           col32(withAlpha(chVec, selected ? 0.35f : 0.15f)));
-        const float bs = headH - 4.0f * dpi;
-        const ImVec2 sPos(x1 - bs - 2.0f * dpi, headTop + 2.0f * dpi);
-        const ImVec2 mPos(sPos.x - bs - 2.0f * dpi, sPos.y);
+        const float bsGap = touchTracker ? 4.0f * dpi : 2.0f * dpi;
+        const float bs = headH - (touchTracker ? 3.0f * dpi : 4.0f * dpi);
+        const ImVec2 sPos(x1 - bs - bsGap, headTop + (headH - bs) * 0.5f);
+        const ImVec2 mPos(sPos.x - bs - bsGap, sPos.y);
         const bool isMuted = view.mix && view.mix->muted(ch);
         const bool isSolo = view.mix && view.mix->solo(ch);
         bool boxClick = false;
@@ -1885,7 +1887,8 @@ void PlayerScreen::drawTracker(NavInput& nav, const PlayerView& view, PlayerActi
             if (drawToggleBox(dl, mPos, bs, "M", isMuted, p.muteOn, tr(Str::TipMute))) { actions.toggleChannelMute(ch); boxClick = true; }
             if (drawToggleBox(dl, sPos, bs, "S", isSolo, p.soloOn, tr(Str::TipSolo))) { actions.toggleChannelSolo(ch); boxClick = true; }
         }
-        clippedText(dl, std::max(cx, viewL) + cw * 0.5f, std::min(mPos.x - 2.0f * dpi, rightEdge), headTop + dpi * 2.0f,
+        clippedText(dl, std::max(cx, viewL) + cw * 0.5f, std::min(mPos.x - 2.0f * dpi, rightEdge),
+                    headTop + (headH - lh) * 0.5f,
                     col32(audible ? chVec : withAlpha(chVec, 0.45f)), hd);
 
         // Klik w kolumne (poza M/S i poza obszarem 2-rzedowych oscyloskopow w Compact): wybor kanalu.

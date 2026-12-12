@@ -36,6 +36,11 @@ endif()
 if(MSVC)
     add_compile_options(/utf-8)
 endif()
+if(ANDROID)
+    # Na ARM64 char jest domyslnie unsigned (inaczej niz na x86/x64); wymuszamy signed char globalnie
+    # (rowniez dla libvgm/GME/SID/UPSE), zeby zachowanie emulatorow bylo identyczne jak na PC.
+    add_compile_options(-fsigned-char)
+endif()
 
 # ---------------------------------------------------------------------------
 # Wspolne opcje kompilacji TYLKO dla kodu vgmplay (nie dla libvgm).
