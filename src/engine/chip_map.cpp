@@ -81,7 +81,7 @@ CorePreference defaultCorePreference(std::uint8_t devId)
     // MAME zostaje jako zapasowy (np. przy VGMPLAY_LIBVGM_STRICT_LICENSES=ON).
     case DEVID_NES_APU: return {{FCC_NSFP, FCC_MAME}, {}};
     case DEVID_YM2413:  return {{FCC_EMU_, FCC_MAME}, {}};
-    case DEVID_YM2151:  return {{FCC_MAME, FCC_NUKE}, {}};
+    case DEVID_YM2151:  return {{FCC_NUKE, FCC_MAME}, {}};
     case DEVID_AY8910:  return {{FCC_EMU_, FCC_MAME}, {}};
     case DEVID_GB_DMG:  return {{FCC_SBOY, FCC_MAME}, {}};
     default:            return {};
