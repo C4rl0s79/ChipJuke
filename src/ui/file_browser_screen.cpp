@@ -116,7 +116,9 @@ void PlayerScreen::finishBrowser(const BrowserOutcome& out, const PlayerView& vi
         else if (out.kind == Kind::Import) actions.importM3uFile(out.paths.front());
         else if (out.kind == Kind::Export) actions.exportM3uFile(out.paths.front());
     }
-    if (view.settings && !out.folder.empty()) {   // zapamietanie folderu (na gorze listy dyskow przy kolejnym otwarciu)
+    // Dla SelectRoot: setFoldersRoot() juz aktualizuje quickFoldersRoot oraz recentFolders;
+    // nie wolno wywolac applySettings(*view.settings) w tej samej klatce, bo nadpisaloby quickFoldersRoot stara wartoscia!
+    if (out.kind != Kind::SelectRoot && view.settings && !out.folder.empty()) {
         settings::Settings s = *view.settings;
         s.library.recentFolders = pushRecentFolder(s.library.recentFolders, toUtf8(out.folder));
         if (s.library.recentFolders != view.settings->library.recentFolders) actions.applySettings(s);

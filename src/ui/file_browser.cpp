@@ -439,6 +439,25 @@ std::vector<BrowserEntry> rootEntries(const std::vector<std::string>& recent, bo
     }
     std::vector<BrowserEntry> drives = driveEntries(driveMask, allowNetwork);
     out.insert(out.end(), std::make_move_iterator(drives.begin()), std::make_move_iterator(drives.end()));
+#if defined(__ANDROID__)
+    static constexpr const char* kAndroidRoots[] = {
+        "/storage/emulated/0/Music",
+        "/storage/emulated/0/Download",
+        "/storage/emulated/0",
+    };
+    for (const char* rpath : kAndroidRoots) {
+        std::error_code ec;
+        const fs::path p(rpath);
+        if (fs::is_directory(p, ec)) {
+            BrowserEntry e;
+            e.kind = EntryKind::Drive;
+            e.drive = DriveKind::Fixed;
+            e.name = rpath;
+            e.path = p;
+            out.push_back(std::move(e));
+        }
+    }
+#endif
     return out;
 }
 
