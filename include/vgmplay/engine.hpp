@@ -144,4 +144,8 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// Diagnostyczny zrzut PCM (WAV Float32 stereo) bezposrednio przed zapisem do PcmRing.
+void requestPreRingWavDump(std::string path, std::uint32_t seconds = 10);
+[[nodiscard]] std::string preRingWavDumpStatus();
+
 } // namespace vgmplay::engine

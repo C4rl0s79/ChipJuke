@@ -113,6 +113,7 @@ struct PlayerView {
     bool playlistsLoading = false;       // playlists.json jeszcze sie wczytuje (worker)
     ScanStatus scan;
     ZipStatus zip;
+    std::string wavDumpStatus;
     bool allowNetworkPaths = false;      // sciezki UNC: EFEKTYWNIE (ustawienie || --allow-network-paths)
     bool networkForcedByFlag = false;    // [E3] --allow-network-paths wlaczone z wiersza polecen
     std::vector<AudioDeviceItem> audioDevices;   // [E3] lista z ostatniego refreshAudioDevices()
@@ -199,6 +200,7 @@ public:
     virtual void inspectZipArchive(const std::filesystem::path&) {}  // rozpakowuje .zip w tle i pyta o instalacje
     virtual void confirmZipInstall() {}
     virtual void cancelZipInstall() {}
+    virtual void requestWavDump() {}
 };
 
 } // namespace vgmplay::ui

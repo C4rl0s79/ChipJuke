@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <exception>
 #include <utility>
 
@@ -437,6 +438,7 @@ void AppController::handleEvent(const engine::EngineEvent& e)
 void AppController::pump()
 {
     if (!engine_) return;
+    view_.wavDumpStatus = engine::preRingWavDumpStatus();
 
     std::vector<Done> done;
     std::vector<PatternDone> patterns;
@@ -619,6 +621,27 @@ void AppController::seekBySeconds(double seconds)
     // Kolejne seeki (auto-repeat) liczymy od ostatniego celu, dopoki silnik go nie zastosowal.
     const std::uint64_t base = seekInFlight_ ? seekTarget_ : view_.transport.audibleFrame;
     seekToFrame(ui::offsetFrame(base, seconds, view_.sampleRate, limit));
+}
+
+void AppController::requestWavDump()
+{
+    std::string outPath;
+#if defined(__ANDROID__)
+    outPath = "/storage/emulated/0/Download/chipjuke_dump_android.wav";
+#elif defined(_WIN32)
+    if (const char* home = std::getenv("USERPROFILE"); home && *home)
+        outPath = std::string(home) + "\\Downloads\\chipjuke_dump_windows.wav";
+    else
+        outPath = "chipjuke_dump_windows.wav";
+#else
+    outPath = "chipjuke_dump.wav";
+#endif
+    if (view_.hasTrack()) {
+        seekToFrame(0);
+        play();
+    }
+    engine::requestPreRingWavDump(std::move(outPath), 10);
+    view_.wavDumpStatus = engine::preRingWavDumpStatus();
 }
 
 void AppController::setVolume(float linear)

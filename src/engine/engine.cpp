@@ -3,8 +3,12 @@
 #include "vgmplay/engine.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
 #include <new>
 #include <string>
 #include <vector>
@@ -96,6 +100,115 @@ private:
 [[nodiscard]] constexpr std::uint32_t fullMask(std::uint16_t channels) noexcept
 {
     return channels >= 32 ? 0xFFFFFFFFu : ((1u << channels) - 1u);
+}
+
+// Diagnostyczny zrzut WAV Float32 (IEEE_FLOAT=3, 2ch) dokladnie przed zapisem do PcmRing.
+struct PreRingWavDumper {
+    std::mutex mtx;
+    std::atomic<bool> active{false};
+    std::string path;
+    std::string status;
+    std::uint32_t seconds = 10;
+    std::uint32_t sampleRate = 0;
+    std::uint64_t targetFrames = 0;
+    std::uint64_t writtenFrames = 0;
+    std::FILE* fp = nullptr;
+
+    static void writeU16(std::uint8_t* p, std::uint16_t v) noexcept
+    {
+        p[0] = static_cast<std::uint8_t>(v & 0xFFu);
+        p[1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    }
+    static void writeU32(std::uint8_t* p, std::uint32_t v) noexcept
+    {
+        p[0] = static_cast<std::uint8_t>(v & 0xFFu);
+        p[1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        p[2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+        p[3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+    }
+    static void writeHeader(std::FILE* f, std::uint32_t sr, std::uint32_t dataBytes) noexcept
+    {
+        std::uint8_t h[44] = {};
+        std::memcpy(h + 0, "RIFF", 4);
+        writeU32(h + 4, 36u + dataBytes);
+        std::memcpy(h + 8, "WAVE", 4);
+        std::memcpy(h + 12, "fmt ", 4);
+        writeU32(h + 16, 16u);
+        writeU16(h + 20, 3u); // WAVE_FORMAT_IEEE_FLOAT
+        writeU16(h + 22, 2u); // stereo
+        writeU32(h + 24, sr);
+        writeU32(h + 28, sr * 8u); // byte rate = sr * 2ch * 4B
+        writeU16(h + 32, 8u); // block align = 2ch * 4B
+        writeU16(h + 34, 32u); // bits per sample
+        std::memcpy(h + 36, "data", 4);
+        writeU32(h + 40, dataBytes);
+        std::fseek(f, 0, SEEK_SET);
+        std::fwrite(h, 1, sizeof h, f);
+    }
+    void closeLocked() noexcept
+    {
+        if (fp) {
+            const std::uint32_t dataBytes = static_cast<std::uint32_t>(
+                std::min<std::uint64_t>(writtenFrames * 8ull, 0x7FFFFFFFull));
+            writeHeader(fp, sampleRate ? sampleRate : 48000u, dataBytes);
+            std::fclose(fp);
+            fp = nullptr;
+        }
+        active.store(false, std::memory_order_release);
+    }
+    void request(std::string outPath, std::uint32_t secs)
+    {
+        std::lock_guard<std::mutex> lk(mtx);
+        closeLocked();
+        path = std::move(outPath);
+        seconds = std::clamp<std::uint32_t>(secs, 1u, 30u);
+        writtenFrames = 0;
+        targetFrames = 0;
+        status = "Czekam na dzwiek (WAV F32)...";
+        active.store(true, std::memory_order_release);
+    }
+    void feed(const float* interleaved, std::uint32_t frames, std::uint32_t sr) noexcept
+    {
+        if (!active.load(std::memory_order_acquire) || !interleaved || frames == 0) return;
+        std::lock_guard<std::mutex> lk(mtx);
+        if (!active.load(std::memory_order_relaxed)) return;
+        if (!fp) {
+            sampleRate = sr ? sr : 48000u;
+            targetFrames = static_cast<std::uint64_t>(sampleRate) * seconds;
+            fp = std::fopen(path.c_str(), "wb");
+            if (!fp) {
+                status = "Blad zapisu WAV: " + path;
+                active.store(false, std::memory_order_release);
+                return;
+            }
+            writeHeader(fp, sampleRate, 0u);
+        }
+        const std::uint64_t rem = (writtenFrames < targetFrames) ? (targetFrames - writtenFrames) : 0ull;
+        const std::uint32_t take = static_cast<std::uint32_t>(std::min<std::uint64_t>(frames, rem));
+        if (take > 0) {
+            std::fwrite(interleaved, sizeof(float) * 2u, take, fp);
+            writtenFrames += take;
+            char buf[96];
+            std::snprintf(buf, sizeof buf, "Zrzut WAV F32: %.1f / %u s",
+                          static_cast<double>(writtenFrames) / static_cast<double>(sampleRate), seconds);
+            status = buf;
+        }
+        if (writtenFrames >= targetFrames) {
+            closeLocked();
+            status = "Zapisano WAV F32: " + path;
+        }
+    }
+    std::string getStatus()
+    {
+        std::lock_guard<std::mutex> lk(mtx);
+        return status;
+    }
+};
+
+PreRingWavDumper& wavDumper() noexcept
+{
+    static PreRingWavDumper d;
+    return d;
 }
 
 } // namespace
@@ -619,6 +732,7 @@ struct Engine::Impl {
             blk.epoch = epoch;
             blk.startFrame = start;
             blk.frames = n;
+            wavDumper().feed(s, n, cfg.decoder.sampleRate);
             // Kopie kanalowe ZAWSZE w kroku z glownym dekoderem (takze ogon po Pause bez scope).
             if (scopes.active()) scopes.render(n, start, sb);
             if (sb) {
@@ -775,6 +889,16 @@ void Engine::run()
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 #endif
     impl_->loop();
+}
+
+void requestPreRingWavDump(std::string path, std::uint32_t seconds)
+{
+    wavDumper().request(std::move(path), seconds);
+}
+
+std::string preRingWavDumpStatus()
+{
+    return wavDumper().getStatus();
 }
 
 } // namespace vgmplay::engine

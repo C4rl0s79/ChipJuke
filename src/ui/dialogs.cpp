@@ -684,8 +684,24 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
     }
     if (!isTouch) {
         ry = listBottom + lh * 0.3f;
-        dl->AddText(ImVec2(labelX, ry), col32(p.textDim), tr(Str::SetControls));
-        ry += lh * 1.3f;
+        // Diagnostyczny przycisk zrzutu 10s WAV Float32 (przed PcmRing) - rowniez na Windows.
+        {
+            const char* wavLbl = "Zrzut 10s WAV (F32)";
+            const ImVec2 ws = ImGui::CalcTextSize(wavLbl);
+            const float ww = ws.x + 14.0f * dpi;
+            const ImVec2 wa(x0 + bw - ww - 10.0f * dpi, ry), wb(x0 + bw - 10.0f * dpi, ry + lh + 4.0f * dpi);
+            const bool whov = ImGui::IsMouseHoveringRect(wa, wb);
+            dl->AddRectFilled(wa, wb, col32(whov ? withAlpha(p.accent, 0.30f) : p.panel));
+            dl->AddRect(wa, wb, col32(whov ? p.focusBorder : p.accent));
+            dl->AddText(ImVec2(wa.x + 7.0f * dpi, wa.y + 2.0f * dpi), col32(p.accent), wavLbl);
+            if (whov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) actions.requestWavDump();
+            if (!view.wavDumpStatus.empty()) {
+                clippedText(dl, labelX, wa.x - 8.0f * dpi, ry + 2.0f * dpi, col32(p.accent), view.wavDumpStatus.c_str());
+            } else {
+                dl->AddText(ImVec2(labelX, ry), col32(p.textDim), tr(Str::SetControls));
+            }
+        }
+        ry += lh * 1.4f;
         for (Str st : {Str::SetCtl1, Str::SetCtl2, Str::SetCtl3, Str::SetCtl4, Str::SetCtl6, Str::SetCtl5}) {
             clippedText(dl, labelX, x0 + bw - 8.0f * dpi, ry, col32(p.text), tr(st));
             ry += lh * 1.2f;
@@ -702,7 +718,7 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
             ? (lang() == Lang::Pl ? "Pobieranie..." : "Updating...")
             : (lang() == Lang::Pl ? "Aktualizuj APK" : "Update APK");
         const ImVec2 bs = ImGui::CalcTextSize(btnLbl);
-        const float btnW = std::min(bw * 0.48f, bs.x + 18.0f * dpi);
+        const float btnW = std::min(bw * 0.36f, bs.x + 14.0f * dpi);
         const ImVec2 ba(labelX, uy0), bb(labelX + btnW, uy1);
         const bool bhov = !busy && ImGui::IsMouseHoveringRect(ba, bb);
         dl->AddRectFilled(ba, bb, col32(busy ? p.panelHeader : (bhov ? withAlpha(p.accent, 0.30f) : p.panel)));
@@ -713,14 +729,29 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
         if (bhov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             androidStartSelfUpdate();
         }
-        const float stX0 = bb.x + 8.0f * dpi;
+        // Przycisk zrzutu 10s WAV Float32 przed PcmRing -> /Download/chipjuke_dump_android.wav
+        const char* wavLbl = "WAV F32";
+        const ImVec2 ws = ImGui::CalcTextSize(wavLbl);
+        const float wavW = std::min(bw * 0.24f, ws.x + 14.0f * dpi);
+        const ImVec2 wa(bb.x + 6.0f * dpi, uy0), wb(bb.x + 6.0f * dpi + wavW, uy1);
+        const bool whov = ImGui::IsMouseHoveringRect(wa, wb);
+        dl->AddRectFilled(wa, wb, col32(whov ? withAlpha(p.accent, 0.30f) : p.panel));
+        dl->AddRect(wa, wb, col32(whov ? p.focusBorder : p.accent));
+        dl->AddText(ImVec2(wa.x + std::max(4.0f * dpi, (wavW - ws.x) * 0.5f),
+                           wa.y + (wb.y - wa.y - ws.y) * 0.5f),
+                    col32(p.accent), wavLbl);
+        if (whov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            actions.requestWavDump();
+        }
+        const float stX0 = wb.x + 8.0f * dpi;
         const float stX1 = x0 + bw - 10.0f * dpi;
         if (stX1 > stX0 + 20.0f * dpi) {
-            const std::string txt = status.empty()
-                ? (lang() == Lang::Pl ? "GitHub Releases (zachowuje ustawienia)" : "GitHub Releases (keeps settings)")
-                : status;
+            const std::string& activeStatus = !view.wavDumpStatus.empty() ? view.wavDumpStatus : status;
+            const std::string txt = activeStatus.empty()
+                ? (lang() == Lang::Pl ? "GitHub Releases / zrzut WAV" : "GitHub Releases / WAV dump")
+                : activeStatus;
             clippedText(dl, stX0, stX1, ba.y + (bb.y - ba.y - lh) * 0.5f,
-                        col32(status.empty() ? p.textDim : p.text), txt.c_str());
+                        col32(activeStatus.empty() ? p.textDim : p.text), txt.c_str());
         }
     }
 #endif
