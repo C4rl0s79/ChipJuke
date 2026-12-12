@@ -878,9 +878,22 @@ TransportSnapshot Engine::snapshot() const noexcept
     // Pozycja slyszana: z klatek zuzytych przez callback (PcmRing), o ile naleza do biezacej epoki;
     // do tego czasu - pozycja startowa epoki (zapisana przez silnik w TransportAtomics::audibleFrame).
     const PcmRing::Audible a = impl_->pcm.audible();
-    s.audibleFrame = (a.valid && a.epoch24 == (s.epoch & 0xFFFFFFull))
-                         ? a.frame
-                         : t.audibleFrame.load(std::memory_order_relaxed);
+    if (a.valid && a.epoch24 == (s.epoch & 0xFFFFFFull)) {
+        std::uint64_t est = a.frame;
+        // Interpolacja miedzy callbackami audio (kluczowe na Androidzie, gdzie AAudio conservative
+        // potrafi wolac callback tylko ~10x/s, a UI/oscyloskopy dzialaja w 120 FPS).
+        if (s.state == TransportState::Playing && a.timeNs > 0 && impl_->cfg.decoder.sampleRate > 0) {
+            const std::int64_t nowNs = std::chrono::steady_clock::now().time_since_epoch().count();
+            const std::int64_t dtNs = std::clamp<std::int64_t>(nowNs - a.timeNs, 0, 200'000'000ll);
+            const std::uint64_t extra = static_cast<std::uint64_t>(dtNs) *
+                                        static_cast<std::uint64_t>(impl_->cfg.decoder.sampleRate) / 1'000'000'000ull;
+            est += extra;
+            if (s.renderedFrame > 0 && est > s.renderedFrame) est = s.renderedFrame;
+        }
+        s.audibleFrame = est;
+    } else {
+        s.audibleFrame = t.audibleFrame.load(std::memory_order_relaxed);
+    }
     s.totalFrames = t.totalFrames.load(std::memory_order_relaxed);
     s.loopIndex = t.loopIndex.load(std::memory_order_relaxed);
     s.underruns = impl_->pcm.underruns();

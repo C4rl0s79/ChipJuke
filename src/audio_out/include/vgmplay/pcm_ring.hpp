@@ -76,7 +76,7 @@ public:
     [[nodiscard]] std::int64_t queuedFrames() const noexcept { return queued_.load(std::memory_order_relaxed); }
     // Liczba callbackow, w ktorych zabraklo danych przy active == true.
     [[nodiscard]] std::uint32_t underruns() const noexcept { return underruns_.load(std::memory_order_relaxed); }
-    struct Audible { std::uint64_t epoch24 = 0; std::uint64_t frame = 0; bool valid = false; };
+    struct Audible { std::uint64_t epoch24 = 0; std::uint64_t frame = 0; std::int64_t timeNs = 0; bool valid = false; };
     [[nodiscard]] Audible audible() const noexcept;
     // Liczba klatek zuzytych (odtworzonych lub odrzuconych) przez konsumenta - do testow/diagnostyki.
     [[nodiscard]] std::uint64_t consumedFrames() const noexcept { return consumed_.load(std::memory_order_relaxed); }
@@ -95,6 +95,7 @@ private:
     std::atomic<std::int64_t> queued_{0};
     std::atomic<std::uint32_t> underruns_{0};
     std::atomic<std::uint64_t> audible_{0};                // 0 = brak danych
+    std::atomic<std::int64_t> audibleTimeNs_{0};
     std::atomic<std::uint64_t> consumed_{0};
 
     // Stan wylacznie konsumenta.

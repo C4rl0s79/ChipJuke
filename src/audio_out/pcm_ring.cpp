@@ -3,6 +3,7 @@
 #include "vgmplay/pcm_ring.hpp"
 
 #include <algorithm>
+#include <chrono>
 
 namespace vgmplay {
 
@@ -31,11 +32,12 @@ void PcmRing::beginEpoch(std::uint64_t epoch) noexcept
 
 PcmRing::Audible PcmRing::audible() const noexcept
 {
-    const std::uint64_t v = audible_.load(std::memory_order_relaxed);
+    const std::uint64_t v = audible_.load(std::memory_order_acquire);
     Audible a;
     a.valid = v != 0;
     a.epoch24 = v >> kAudibleFrameBits;
     a.frame = v & ((std::uint64_t{1} << kAudibleFrameBits) - 1);
+    a.timeNs = audibleTimeNs_.load(std::memory_order_relaxed);
     return a;
 }
 
@@ -130,10 +132,12 @@ void PcmRing::consume(float* out, std::uint32_t frames) noexcept
     curVol_ = targetVol;
     if (underran) underruns_.fetch_add(1, std::memory_order_relaxed);
     if (playedAny) {
+        const std::int64_t nowNs = std::chrono::steady_clock::now().time_since_epoch().count();
+        audibleTimeNs_.store(nowNs, std::memory_order_relaxed);
         const std::uint64_t packed =
             ((audEpoch & 0xFFFFFFull) << kAudibleFrameBits) |
             (audFrame & ((std::uint64_t{1} << kAudibleFrameBits) - 1));
-        audible_.store(packed, std::memory_order_relaxed);
+        audible_.store(packed, std::memory_order_release);
     }
 }
 
