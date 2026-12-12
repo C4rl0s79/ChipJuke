@@ -12,6 +12,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
+import android.view.Display;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -53,6 +54,7 @@ public class ChipJukeActivity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         applySafeDisplayInsets();
+        requestHighRefreshRate();
         enterImmersiveMode();
         requestStoragePermissionIfNeeded();
     }
@@ -61,8 +63,32 @@ public class ChipJukeActivity extends SDLActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
+            requestHighRefreshRate();
             enterImmersiveMode();
         }
+    }
+
+    // Wymusza plynny VSync (60/120 Hz) na Xiaomi HyperOS / LTPO, zeby systemowy DFPS
+    // nie zrzucal eglSwapBuffers do 5-10 Hz podczas odtwarzania bez dotykania ekranu.
+    @SuppressWarnings("deprecation")
+    private void requestHighRefreshRate() {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        Display display = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+            ? getDisplay()
+            : getWindowManager().getDefaultDisplay();
+        if (display == null) return;
+        Display.Mode best = display.getMode();
+        for (Display.Mode m : display.getSupportedModes()) {
+            if (m.getPhysicalWidth() == best.getPhysicalWidth()
+                    && m.getPhysicalHeight() == best.getPhysicalHeight()
+                    && m.getRefreshRate() > best.getRefreshRate()) {
+                best = m;
+            }
+        }
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.preferredDisplayModeId = best.getModeId();
+        lp.preferredRefreshRate = best.getRefreshRate();
+        getWindow().setAttributes(lp);
     }
 
     @Override
