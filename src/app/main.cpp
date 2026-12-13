@@ -4,6 +4,7 @@
 #include "app_controller.h"
 #include "app_resources.h"
 #include "file_dialog.h"
+#include "win_updater.h"
 
 #include "vgmplay_ui/file_browser.h"
 #include "vgmplay_ui/nav_input.h"
@@ -506,6 +507,10 @@ int main()
         if (!running) break;
 
         controller->pump(); // takze w minimalizacji: zdarzenia silnika i wyniki ladowania
+        if (vgmplay::app::windowsUpdateWantsQuit()) {
+            running = false;
+            break;
+        }
         if (minimized) {
             controller->setChannelScopesVisible(false); // ukryte okno: silnik nie liczy strumieni kanalow
             continue;

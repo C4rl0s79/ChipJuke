@@ -171,7 +171,7 @@ public:
     void inspectZipArchive(const std::filesystem::path& zipPath) override;
     void confirmZipInstall() override;
     void cancelZipInstall() override;
-    void requestWavDump() override;
+    void requestAppUpdate() override;
 
     // Prev w pierwszych kPrevRestartSeconds sekundach -> poprzedni wpis; pozniej poczatek utworu.
     static constexpr double kPrevRestartSeconds = 3.0;

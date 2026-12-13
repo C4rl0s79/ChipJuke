@@ -3,6 +3,38 @@
 Format: [Keep a Changelog](https://keepachangelog.com/). Versioning: [Semantic Versioning](https://semver.org/).
 Pre-release suffixes (`-rc1`) are stored in `VGMPLAY_VERSION_SUFFIX` in `CMakeLists.txt`.
 
+## [1.5.0] - 2026-12-13
+
+### Added
+- **Android ARM64 release (`ChipJuke-1.5.0-android-arm64.apk`)**: full SDL3 + OpenGL ES 3 port with touch ergonomics,
+  near-screen DPI scaling, native portrait (3-column playlist) and landscape layouts, phone `< 7"` compact mode
+  (tap-to-cycle visualizer), separate per-orientation font scale settings, edge-to-edge Android 15 safe insets,
+  enlarged touch `[M]` / `[S]` buttons + long-press Solo in Piano Roll, and background `.zip` archive installer.
+- **In-app GitHub Releases updater (Windows & Android)**: one-click update button in Settings (`Aktualizuj (GitHub)` /
+  `Aktualizuj APK`) that checks `releases/latest`, downloads the new package, and installs it while preserving all
+  user settings (persistent Android release signing + `ApkFileProvider` for Xiaomi HyperOS compatibility; WinHTTP +
+  background PowerShell swap on Windows).
+- **Android audio output mode selector**: switch live between `AAudio (Float32)`, `AAudio (PCM 16-bit)`, and
+  `OpenSL ES (PCM 16-bit)` in Settings → Audio.
+- **Smooth 120 FPS audio-position interpolation**: `audibleFrame` interpolates monotonically between audio callbacks,
+  keeping Piano Roll, Tracker notes, and channel oscilloscopes silky-smooth at 120 FPS even with large Bluetooth/AAudio buffers.
+- **Quick theme switcher** in Transport, **inline oscilloscopes** on Piano Roll channel cards, and **game cover PNG
+  background** behind notes across all themes.
+
+### Changed
+- **Nuked OPM (`FCC_NUKE`)** is now the default core for **YM2151**, while channel oscilloscope copies automatically
+  stay on the lightweight **MAME** core for zero CPU bottleneck.
+- **Audio output polish**: always-on 10 Hz DC blocker (eliminating unipolar DC offsets such as NES DPCM) and
+  transparent soft-knee peak limiter above `0.85`.
+- **Android performance**: `-O3` NEON optimization, global `-fsigned-char` for ARM64/x86_64 emulator parity,
+  `ANDROID_PRIORITY_AUDIO (-16)` engine thread priority, 120 ms audio buffer target, and 120 Hz display refresh rate lock.
+
+### Fixed
+- **Bluetooth codec / audio device switching & screen recording**: safe AAudio reroute recovery via temporary Null
+  backend (no freezes when switching Bluetooth codecs or recording screen on Android).
+- **480 Hz / 240 Hz touch scrolling**: coalesced per-frame touch wheel events with `ConfigInputTrickleEventQueue = false`
+  for lag-free scrolling.
+
 ## [1.4.0] - 2026-12-10
 
 ### Added

@@ -1,4 +1,5 @@
 #include "app_controller.h"
+#include "win_updater.h"
 
 #include "vgmplay_ui/strings.h"
 
@@ -438,7 +439,10 @@ void AppController::handleEvent(const engine::EngineEvent& e)
 void AppController::pump()
 {
     if (!engine_) return;
-    view_.wavDumpStatus = engine::preRingWavDumpStatus();
+#if defined(_WIN32)
+    view_.appUpdateBusy = isWindowsUpdateBusy();
+    view_.appUpdateStatus = windowsUpdateStatus();
+#endif
 
     std::vector<Done> done;
     std::vector<PatternDone> patterns;
@@ -623,25 +627,13 @@ void AppController::seekBySeconds(double seconds)
     seekToFrame(ui::offsetFrame(base, seconds, view_.sampleRate, limit));
 }
 
-void AppController::requestWavDump()
+void AppController::requestAppUpdate()
 {
-    std::string outPath;
-#if defined(__ANDROID__)
-    outPath = "/storage/emulated/0/Download/chipjuke_dump_android.wav";
-#elif defined(_WIN32)
-    if (const char* home = std::getenv("USERPROFILE"); home && *home)
-        outPath = std::string(home) + "\\Downloads\\chipjuke_dump_windows.wav";
-    else
-        outPath = "chipjuke_dump_windows.wav";
-#else
-    outPath = "chipjuke_dump.wav";
+#if defined(_WIN32)
+    startWindowsUpdateCheck();
+    view_.appUpdateBusy = isWindowsUpdateBusy();
+    view_.appUpdateStatus = windowsUpdateStatus();
 #endif
-    if (view_.hasTrack()) {
-        seekToFrame(0);
-        play();
-    }
-    engine::requestPreRingWavDump(std::move(outPath), 10);
-    view_.wavDumpStatus = engine::preRingWavDumpStatus();
 }
 
 void AppController::setVolume(float linear)

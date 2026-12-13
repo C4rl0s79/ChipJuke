@@ -39,8 +39,7 @@ public class ChipJukeActivity extends SDLActivity {
     private static final int REQ_STORAGE = 1001;
     private static final String ACTION_INSTALL_RESULT = "com.chipjuke.app.INSTALL_RESULT";
     private static final String RELEASE_API_URL =
-        "https://api.github.com/repos/C4rl0s79/ChipJuke/releases/tags/v1.4.0-android";
-    private static final String APK_ASSET_NAME = "ChipJuke-1.4.0-android-arm64.apk";
+        "https://api.github.com/repos/C4rl0s79/ChipJuke/releases/latest";
 
     private volatile String updateStatus = "";
     private volatile boolean updateBusy = false;
@@ -196,13 +195,15 @@ public class ChipJukeActivity extends SDLActivity {
             apiConn.disconnect();
 
             JSONObject rel = new JSONObject(sb.toString());
+            String tag = rel.optString("tag_name", "");
             JSONArray assets = rel.optJSONArray("assets");
             String downloadUrl = null;
             long expectedSize = -1;
             if (assets != null) {
                 for (int i = 0; i < assets.length(); ++i) {
                     JSONObject a = assets.getJSONObject(i);
-                    if (APK_ASSET_NAME.equals(a.optString("name"))) {
+                    String nm = a.optString("name", "");
+                    if (nm.endsWith(".apk")) {
                         downloadUrl = a.optString("browser_download_url", null);
                         expectedSize = a.optLong("size", -1);
                         break;
@@ -210,7 +211,7 @@ public class ChipJukeActivity extends SDLActivity {
                 }
             }
             if (downloadUrl == null || downloadUrl.isEmpty()) {
-                updateStatus = "Nie znaleziono pliku APK w wydaniu";
+                updateStatus = "Brak pliku APK w wydaniu " + tag;
                 updateBusy = false;
                 return;
             }

@@ -363,9 +363,9 @@
   {
    "path": "valid/ym2151_melody_loop_v161_gd3jp.vgm",
    "frames": 335601,
-   "sha256": "d7e6d089c55deaa31679f5fb9d385a1b35a36bb369c277e88824dd16f7b16591",
-   "rms": 0.42240271,
-   "peak": 0.99703979,
+   "sha256": "ed100a5df05f5a4a309697b7a9b8cadd9859e4b5ac895fa9ef294b6169f4b80a",
+   "rms": 0.422236,
+   "peak": 0.997559,
    "windowRms": [
     0.45119383,
     0.43631008,

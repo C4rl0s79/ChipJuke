@@ -5,13 +5,13 @@
 <p align="center">
   <a href="https://github.com/C4rl0s79/ChipJuke/releases"><img alt="Release" src="https://img.shields.io/github/v/release/C4rl0s79/ChipJuke?include_prereleases&label=release&color=69F0AE&labelColor=12151C"></a>
   <a href="https://github.com/C4rl0s79/ChipJuke/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/C4rl0s79/ChipJuke/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%2B%20x64-4FC3F7?labelColor=12151C">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%2B%20x64%20%7C%20Android%209%2B%20ARM64-4FC3F7?labelColor=12151C">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-GPL--2.0--only-FFB74D?labelColor=12151C"></a>
 </p>
 
 <p align="center">
-  <b>ChipJuke</b> plays VGM / VGZ, S98, DRO, GYM, Commodore 64 SID, PlayStation 1 PSF / MINIPSF, tracker modules (MOD, XM, S3M, IT, ...) and console / computer chiptune formats (NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) on Windows and shows what every channel is doing —<br>
-  real notes read from the chip registers, an oscilloscope per channel, mute / solo — fully playable with a gamepad.
+  <b>ChipJuke</b> plays VGM / VGZ, S98, DRO, GYM, Commodore 64 SID, PlayStation 1 PSF / MINIPSF, tracker modules (MOD, XM, S3M, IT, ...) and console / computer chiptune formats (NSF, NSFE, SPC, GBS, HES, AY, KSS, SAP) on Windows and Android and shows what every channel is doing —<br>
+  real notes read from the chip registers, an oscilloscope per channel, Piano Roll, mute / solo — playable with keyboard, gamepad or touch.
 </p>
 
 <p align="center">
@@ -42,29 +42,36 @@ the result immediately, and you can do all of it from the couch with a gamepad.
 | 🎹 **Real notes** | Decoded offline from chip register writes in VGM streams and emulated console APU / DSP state (`libgme`) — not guessed from audio. |
 | 📈 **Scope per channel** | Each channel is rendered by its own copy of the emulated chip (or isolated voice), so its scope is the real channel sound. |
 | 🔇 **Mute / solo** | Per channel and globally, with ProTracker-style VU meters. |
-| 🎮 **Gamepad first** | Every panel, dialog and the built-in file browser work with a pad; bindings are remappable. |
-| 📂 **Jukebox** | Named playlists, automatic expansion of multi-track files (`path#track`), M3U import/export, background folder scan, repeat / shuffle, session restore. |
-| 📦 **One file** | A single portable `ChipJuke.exe` (~9 MB): libvgm, Game_Music_Emu (`libgme`), SDL3, Dear ImGui and the CRT are linked statically. |
+| 🎮 **Gamepad & touch** | Every panel, dialog and the built-in file browser work with a pad on PC and with touch ergonomics (phone & tablet layouts) on Android; bindings are remappable. |
+| 📂 **Jukebox** | Named playlists, separated folder browser, `.zip` archive installer, automatic expansion of multi-track files (`path#track`), M3U import/export, background folder scan, repeat / shuffle, session restore. |
+| 📦 **Portable & self-updating** | A single portable `ChipJuke.exe` (~9 MB, static vcpkg + CRT) on Windows and a signed `arm64-v8a` APK on Android — both with one-click in-app updates from GitHub Releases that preserve settings. |
 
 ## Download
 
-Get **`ChipJuke-<version>-win64.zip`** from the [Releases](https://github.com/C4rl0s79/ChipJuke/releases) page.
+Get **`ChipJuke-1.5.0-win64.zip`** (Windows) or **`ChipJuke-1.5.0-android-arm64.apk`** (Android) from the [Releases](https://github.com/C4rl0s79/ChipJuke/releases) page.
 
-1. *(optional)* Verify it in PowerShell: `Get-FileHash ChipJuke-<version>-win64.zip -Algorithm SHA256` must match `SHA256SUMS.txt`.
+### Windows
+1. *(optional)* Verify it in PowerShell: `Get-FileHash ChipJuke-1.5.0-win64.zip -Algorithm SHA256` must match `SHA256SUMS.txt`.
 2. Extract the ZIP anywhere (for example `D:\Tools\ChipJuke`).
 3. Run `ChipJuke.exe` and drop a `.vgm` / `.vgz` / `.s98` / `.dro` / `.gym` / `.sid` / `.psf` / `.minipsf` / `.mod` / `.xm` / `.s3m` / `.it` / `.nsf` / `.nsfe` / `.spc` / `.gbs` / `.hes` / `.ay` / `.kss` / `.sap` file or a whole folder onto the window.
 
 **Requirements:** Windows 10 22H2 or newer (x64), a Direct3D 11 GPU driver and an audio output. Nothing to install —
 no DLLs, no Visual C++ redistributable. To uninstall, delete the folder (and `%APPDATA%\ChipJuke`, if it was created).
 
-The current version is **1.4.0**. Please report problems in
+### Android
+1. Install **`ChipJuke-1.5.0-android-arm64.apk`** on Android 9+ (API 28+, `arm64-v8a`, OpenGL ES 3.0).
+2. Grant storage access when prompted so ChipJuke can browse your music library and unpack `.zip` archives.
+3. Future updates can be installed directly from **Settings → Update APK** (signed with a persistent release key; all settings and playlists are preserved).
+
+The current version is **1.5.0**. Both Windows (**Settings → Update (GitHub)**) and Android (**Settings → Update APK**) include a built-in updater. Please report problems in
 [Issues](https://github.com/C4rl0s79/ChipJuke/issues).
 
 ## Features
 
-### Tracker view
-- Oscilloscope strip (small / large / hidden, F4) with a VU meter per channel; master scope and stereo VU at the bottom.
-- Pattern grid centred on the playing row with smooth 60 Hz sub-row scrolling; row length from 1/120 s to 1/10 s (default 1/20 s, `+` / `-`).
+### Tracker & Piano Roll views
+- **Three layouts (`F10 -> Layout`):** **Classic** (FT2-style), **Compact**, and **Piano Roll** (horizontal note lanes with color-coded channel cards, inline per-channel oscilloscopes, automatic 2-column split for multi-channel tracks, and optional game cover PNG background behind notes across all themes).
+- Oscilloscope strip (small / large / hidden, F4) with a VU meter per channel; 5-mode master analyzer at the bottom (**Scope**, **VU**, **Spectrum**, **EQ LED**, **Signal**) plus quick theme switcher in Transport.
+- Pattern grid and Piano Roll centred on the playing position with smooth 120 FPS audio-position interpolation; row length from 1/120 s to 1/10 s (default 1/20 s, `+` / `-`).
 - Columns are wide and scroll horizontally together with the scopes when a chip has many channels.
 - Notes are shown FT2-style (`C-4`, `===` for key-off), with instrument and volume columns.
 
@@ -93,11 +100,17 @@ instruments are silent.
 
 ### Playback
 - VGM / VGZ, S98, DRO and GYM files (`libvgm`), Commodore 64 **SID** (PSID / RSID v1–v4, up to 3 SID chips, `libsidplayfp`), PlayStation 1 **PSF / MINIPSF + PSFLIB** (`libupse`), tracker modules (**MOD**, **XM**, **S3M**, **IT**, **MPTM** and ~40 more, `libopenmpt`) and console / computer chiptune formats (`libgme`): **NSF**, **NSFE**, **SPC**, **GBS**, **HES**, **AY**, **KSS**, **SAP** (including `.gz`).
-- Optional **warm analog low-pass filter (`LPF`)** and live **YM2151 core selector** (`MAME` / `Nuked OPM`) in Settings (`F10`).
+- **YM2151 defaults to Nuked OPM** (switchable live to `MAME` in Settings); channel oscilloscope copies automatically stay on lightweight `MAME` so Nuked OPM runs smoothly without CPU underruns.
+- Optional **LPF (`off` / `lo 9.5 kHz` / `high 5.5 kHz`)** and **HPF (`180 Hz`)** output filters, plus an always-on 10 Hz DC blocker and transparent soft-knee peak limiter.
 - Loops twice by default with a 1 s fade-out; tunes without a loop end cleanly without a fade.
-- Switchable **Classic**, **Compact** and **Piano Roll** layouts (`F10 -> Layout`) with per-panel font scaling, auto 2-column split for multi-channel tracks, and a 5-mode master analyzer (**Scope**, **VU**, **Spectrum**, **EQ LED**, **Signal**).
-- Audio through WASAPI (miniaudio) with output device selection; the player falls back to the default device if the chosen one disappears and retries automatically if no device is available at startup.
+- Switchable **Classic**, **Compact** and **Piano Roll** layouts (`F10 -> Layout`) with per-panel font scaling (stored separately for portrait and landscape on Android), auto 2-column split for multi-channel tracks, and a 5-mode master analyzer (**Scope**, **VU**, **Spectrum**, **EQ LED**, **Signal**).
+- Audio through **WASAPI** (Windows) and **AAudio / OpenSL ES** (Android, with selectable `AAudio Float32`, `AAudio PCM 16-bit`, and `OpenSL ES PCM 16-bit`, plus safe Bluetooth codec/device reroute recovery).
 - GD3 and GME tags in English or Japanese (F3); UI in English or Polish (F2).
+
+### Android & touch
+- Near-screen DPI scaling, Android 15 edge-to-edge safe insets (avoids status/navigation bars and display cutouts), and 120 Hz display refresh rate support.
+- Adaptive layouts: 3-column playlist in portrait, `< 7"` phone compact mode (taller top bar with tap-to-cycle `Scope -> Spectrum -> EQ LED` visualizer), and separate portrait/landscape font scale settings.
+- Touch-first controls: enlarged `[M]` / `[S]` buttons, long-press Solo on Piano Roll cards, coalesced high-rate (240/480 Hz) touch scrolling, and background `.zip` archive extraction into the music library.
 
 ### Playlists and files
 - **Separated Folder Track Browser and Playlist**: browse folders and play individual tracks directly without overwriting your curated playlists; right-click any folder or track to add it to the active playlist (or create a new playlist from a folder).
@@ -111,7 +124,7 @@ instruments are silent.
 ### Robustness
 - The loader validates every file before libvgm or libgme sees it (header offsets, data-block budgets, DAC streams, chip clocks, GME format headers).
 - 11 libFuzzer targets (VGM header, command stream, GD3, gzip, decoder, pattern, settings, playlists, M3U, cache, GME loader/decoder/pattern) with
-  regression corpora; 500+ unit and integration tests.
+  regression corpora; 540+ unit and integration tests.
 - Network paths (`\\server\share`) are off by default because opening one can send your Windows credentials to that
   server; mapped network drives and links to shares are blocked in the file browser as well.
 
@@ -221,6 +234,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\package.ps1     # clea
 - The version has one source: `project(VERSION)` and `VGMPLAY_VERSION_SUFFIX` in `CMakeLists.txt`.
 - `package.ps1` checks the result (no debug files, only system DLL dependencies) and writes a deterministic ZIP plus
   `SHA256SUMS.txt`. Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml), which builds, tests and drafts a release.
+- Android (`arm64-v8a`, OpenGL ES 3.0) is built with Gradle + Android NDK 27 + vcpkg (`arm64-android`) via [`android.yml`](.github/workflows/android.yml).
 - Fuzzing: [docs/testing/fuzzing.md](docs/testing/fuzzing.md) · manual release checklist:
   [docs/testing/release-checklist.md](docs/testing/release-checklist.md).
 - Internal names in the code (`vgmplay::`, CMake targets) predate the ChipJuke name and are kept on purpose.
@@ -239,6 +253,7 @@ exact commit it was built from.
   emulation and playback of NSF, NSFE, SPC, GBS, HES, AY, KSS and SAP formats, built statically into `ChipJuke.exe`.
 - **[libsidplayfp](https://github.com/libsidplayfp/libsidplayfp)** and **[libresidfp](https://github.com/libsidplayfp/libresidfp)**
   (GPL-2.0-or-later) — Commodore 64 and SID chip emulation.
+- **[libupse](https://github.com/nenolod/upse)** (GPL-2.0-only) — PlayStation 1 PSF / MINIPSF emulation.
 - **[libopenmpt](https://lib.openmpt.org)** (BSD-3-Clause) with mpg123 (LGPL-2.1), libogg and libvorbis (BSD-3-Clause) —
   tracker module playback.
 - [SDL3](https://libsdl.org), [Dear ImGui](https://github.com/ocornut/imgui), [miniaudio](https://miniaud.io),

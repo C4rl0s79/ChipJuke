@@ -4,6 +4,7 @@ add_library(vgmplay_app STATIC
     app_controller.cpp
     app_playlists.cpp
     io_worker.cpp
+    win_updater.cpp
 )
 add_library(vgmplay::app ALIAS vgmplay_app)
 target_include_directories(vgmplay_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -19,6 +20,9 @@ target_link_libraries(vgmplay_app PUBLIC
     vgmplay::library
     vgmplay::settings
     vgmplay::audio_out)
+if(WIN32)
+    target_link_libraries(vgmplay_app PRIVATE winhttp)
+endif()
 
 if(ANDROID)
     # SDL3 SDLActivity laduje biblioteke natywna o nazwie "main" (libmain.so).
