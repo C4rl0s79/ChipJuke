@@ -44,6 +44,18 @@ public:
     explicit MuteAwareReSIDfpEmu(sidbuilder* builder)
         : sidemu(builder)
     {
+        // libresidfp 1.3.0: SID::Params ma niezainicjalizowane pola filterCurve6581/filterRange6581/
+        // filterCurve8580/caps6581; bez jawnego ustawienia saveState()/restoreState() (przy wyciszaniu
+        // glosu 3 w ChannelScopeBank) zapisuje smieci ze sterty do globalnego singletona
+        // FilterModelConfig6581, co psuje filtr 6581 we wszystkich instancjach SID (takze w glownym audio).
+        sid_.setFilter6581Curve(0.5);
+        sid_.setFilter6581Range(0.5);
+        sid_.setFilter8580Curve(0.5);
+        sid_.set6581caps(reSIDfp::CAPS470);
+        ref_.setFilter6581Curve(0.5);
+        ref_.setFilter6581Range(0.5);
+        ref_.setFilter8580Curve(0.5);
+        ref_.set6581caps(reSIDfp::CAPS470);
         reset(0);
     }
 

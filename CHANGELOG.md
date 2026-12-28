@@ -3,6 +3,18 @@
 Format: [Keep a Changelog](https://keepachangelog.com/). Versioning: [Semantic Versioning](https://semver.org/).
 Pre-release suffixes (`-rc1`) are stored in `VGMPLAY_VERSION_SUFFIX` in `CMakeLists.txt`.
 
+## [Unreleased]
+
+## [1.5.1] - 2026-12-28
+
+### Added
+- **Dedicated `Cores` tab in Settings**: per-chip emulation core selectors for all 13 multi-core chips (`YM2151`, `NES APU`, `YM2612`, `YM3812`, `YMF262`, `YM2413`, `Game Boy DMG`, `SN76496`, `AY8910`, `QSound`, `SAA1099`, `RF5C68`, `RF5C164`).
+- **Channel oscilloscope DC blocker (~10 Hz)** in `ChannelScopeBuffer`: centers unipolar channels (such as NES DPCM `0..+127`) around zero in Classic, Compact, and Piano Roll scopes and VU meters.
+
+### Fixed
+- **NES APU / `volumeModifier` pre-clipping in `libvgm::PlayerA`**: added `-18 dB` internal headroom (`masterVol = 0x2000` + `* 8.0f` compensation) in `VgmDecoder` for `NES APU` and tracks with `songVolGain > 1.5x`, preventing `SampleConv_toS32` from hard-clipping other channels against the `±1.0` rail before the DC blocker removes DPCM DC offset.
+- **PC audio distortion from `softLimit()`**: restricted the soft-knee limiter above `0.85` to Android only (`AudioFlinger` / Bluetooth A2DP protection), restoring linear `std::clamp(v, -1.0f, 1.0f)` on PC.
+
 ## [1.5.0] - 2026-12-13
 
 ### Added

@@ -89,7 +89,9 @@ private:
     return x * x;       // krzywa kwadratowa: percepcyjnie rowniejszy suwak niz liniowy
 }
 
-// Miekki limiter (soft-knee) powyzej 0.85: zapobiega ostremu cyfrowemu obcinaniu szczytow.
+#if defined(__ANDROID__)
+// Miekki limiter (soft-knee) powyzej 0.85: zapobiega ostremu cyfrowemu obcinaniu szczytow
+// w potoku AudioFlinger / Bluetooth A2DP na Androidzie.
 [[nodiscard]] float softLimit(float v) noexcept
 {
     constexpr float kKnee = 0.85f;
@@ -99,6 +101,7 @@ private:
     const float limited = kKnee + kHead * std::tanh((a - kKnee) / kHead);
     return v < 0.0f ? -limited : limited;
 }
+#endif
 
 [[nodiscard]] constexpr std::uint32_t fullMask(std::uint16_t channels) noexcept
 {
@@ -216,7 +219,11 @@ struct Engine::Impl {
                         lp[c] += lpAlpha * (s - lp[c]);
                         v = lp[c];
                     }
+#if defined(__ANDROID__)
                     interleaved[2 * i + c] = softLimit(v);
+#else
+                    interleaved[2 * i + c] = std::clamp(v, -1.0f, 1.0f);
+#endif
                 }
                 if (sb) {
                     sb->masterL[i] = interleaved[2 * i];

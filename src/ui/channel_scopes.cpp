@@ -6,6 +6,7 @@
 namespace vgmplay::ui {
 namespace {
 constexpr std::uint64_t kMask = ChannelScopeBuffer::kCapacity - 1;
+constexpr float kScopeDcR = 0.99869f; // ~10 Hz DC blocker @ 48 kHz (usuwa np. offset NES DPCM 0..+127)
 }
 
 // ------------------------------------------------------------------ ChannelScopeBuffer
@@ -64,11 +65,18 @@ void ChannelScopeBuffer::push(const ScopeBlock& b)
             continue;
         }
         if (slot->data.empty()) slot->data.assign(kCapacity, 0.0f);
-        if (!slot->valid || slot->end == slot->begin || slot->end != b.startFrame)
+        if (!slot->valid || slot->end == slot->begin || slot->end != b.startFrame) {
             slot->begin = slot->end = b.startFrame; // luka / nowy strumien: historia od nowa
+            slot->dcX1 = slot->dcY1 = 0.0f;
+        }
         slot->valid = true;
-        for (std::uint32_t f = 0; f < b.frames; ++f)
-            slot->data[static_cast<std::size_t>((slot->end + f) & kMask)] = b.extra[i][f];
+        for (std::uint32_t f = 0; f < b.frames; ++f) {
+            const float x = b.extra[i][f];
+            const float y = x - slot->dcX1 + kScopeDcR * slot->dcY1;
+            slot->dcX1 = x;
+            slot->dcY1 = y;
+            slot->data[static_cast<std::size_t>((slot->end + f) & kMask)] = y;
+        }
         slot->end += b.frames;
         if (slot->end - slot->begin > kCapacity) slot->begin = slot->end - kCapacity;
     }
