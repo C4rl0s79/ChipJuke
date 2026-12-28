@@ -931,6 +931,25 @@ void AppController::handleIo()
         if (d.error) postNotice(ui::tr(ui::Str::NtExportFail), {d.error->message}, true);
         else postNotice(fmt(ui::tr(ui::Str::NtExportOk), u8(d.written.filename()).c_str()));   // faktyczna nazwa
     }
+    for (AudioExportDone& d : r.audioExports) {
+        if (d.error) {
+            postNotice(ui::tr(ui::Str::NtExportFail), {d.error->message}, true);
+        } else if (d.isFolder) {
+            const char* fmtName = d.format == ExportFormat::Wav ? "WAV" : "MIDI";
+            std::string msg = std::string(fmtName) + ": " + std::to_string(d.exportedFiles);
+            if (d.skippedFiles > 0) msg += " (pominięto: " + std::to_string(d.skippedFiles) + ")";
+            postNotice(fmt(ui::tr(ui::Str::NtExportOk), msg.c_str()), {u8(d.outPath)});
+        } else if (d.format == ExportFormat::Midi) {
+            std::vector<std::string> details;
+            if (d.skippedMidiChannels > 0) {
+                details.push_back("Ścieżki MIDI: " + std::to_string(d.exportedMidiTracks) +
+                                  ", pominięte kanały: " + std::to_string(d.skippedMidiChannels));
+            }
+            postNotice(fmt(ui::tr(ui::Str::NtExportOk), u8(d.outPath.filename()).c_str()), std::move(details));
+        } else {
+            postNotice(fmt(ui::tr(ui::Str::NtExportOk), u8(d.outPath.filename()).c_str()));
+        }
+    }
     for (SaveFailure& f : r.saveFailures)
         postNotice(std::string(ui::tr(ui::Str::NtSaveFail)) + " (" + f.what + ")", {f.error.message}, true);
 }
@@ -1021,6 +1040,119 @@ void AppController::addFolderAsNewPlaylist(const fs::path& folder)
     }
     postInbox([this, folder] {
         addFolderNow(folder, safePlaylistName(folder, "Folder"), false, true, true, true);
+    });
+}
+
+void AppController::addTrackAsNewPlaylist(const fs::path& path, std::uint16_t subtrack, bool explicitSubtrack)
+{
+    if (path.empty()) return;
+    const bool net = options_.allowNetworkPaths || settings_.library.allowNetworkPaths;
+    if (!ui::isPathAllowed(path, net) || (!net && ui::isNetworkRedirected(path))) {
+        postNotice(ui::tr(ui::Str::NtNonVgm), {}, true);
+        return;
+    }
+    playlist::Entry e;
+    e.path = path;
+    e.subtrack = subtrack;
+    e.expandable = !explicitSubtrack;
+    std::string plName = safePlaylistName(path.stem(), "Playlist");
+    if (const ui::TrackDisplay* d = metaStore_.find(path)) {
+        if (d->subtrackCount > 1 && subtrack < d->subtracks.size()) {
+            e.title = d->subtracks[subtrack].title;
+            e.durationMs = d->subtracks[subtrack].durationMs;
+        } else {
+            e.title = !d->trackEn.empty() ? d->trackEn : d->trackJp;
+            e.durationMs = d->durationMs;
+        }
+        if (!e.title.empty()) plName = e.title;
+    }
+    createPlaylist(plName);
+    const std::size_t idx = model_.activeIndex();
+    const std::size_t added = addEntries(idx, {std::move(e)}, false);
+    if (added > 0) {
+        postNotice(fmt(ui::tr(ui::Str::NtAdded), static_cast<unsigned>(added),
+                       model_.playlist(idx).name.c_str()));
+    }
+}
+
+void AppController::requestExportTrackWav(const fs::path& path, std::uint16_t subtrack, bool explicitSubtrack)
+{
+    if (path.empty()) return;
+    pendingAudioExport_ = PendingAudioExport{ExportFormat::Wav, false, path, subtrack, explicitSubtrack};
+    if (dialogHandler_) dialogHandler_(DialogRequest::ExportWavFile);
+}
+
+void AppController::requestExportTrackMidi(const fs::path& path, std::uint16_t subtrack, bool explicitSubtrack)
+{
+    if (path.empty()) return;
+    pendingAudioExport_ = PendingAudioExport{ExportFormat::Midi, false, path, subtrack, explicitSubtrack};
+    if (dialogHandler_) dialogHandler_(DialogRequest::ExportMidiFile);
+}
+
+void AppController::requestExportFolderWav(const fs::path& folder)
+{
+    if (folder.empty()) return;
+    pendingAudioExport_ = PendingAudioExport{ExportFormat::Wav, true, folder, 0, false};
+    if (dialogHandler_) dialogHandler_(DialogRequest::ExportWavFolder);
+}
+
+void AppController::requestExportFolderMidi(const fs::path& folder)
+{
+    if (folder.empty()) return;
+    pendingAudioExport_ = PendingAudioExport{ExportFormat::Midi, true, folder, 0, false};
+    if (dialogHandler_) dialogHandler_(DialogRequest::ExportMidiFolder);
+}
+
+std::string AppController::pendingExportSuggestedName() const
+{
+    if (!pendingAudioExport_) return "export";
+    std::string stem = u8(pendingAudioExport_->sourcePath.stem());
+    if (stem.empty()) stem = "export";
+    if (!pendingAudioExport_->isFolder && pendingAudioExport_->explicitSubtrack) {
+        stem += "_" + std::to_string(static_cast<unsigned>(pendingAudioExport_->subtrack) + 1u);
+    }
+    return stem + (pendingAudioExport_->format == ExportFormat::Wav ? ".wav" : ".mid");
+}
+
+std::string AppController::pendingExportSubdir() const
+{
+    if (!pendingAudioExport_) return "export";
+    if (pendingAudioExport_->isFolder) {
+        std::string fn = u8(pendingAudioExport_->sourcePath.filename());
+        return fn.empty() ? "Folder" : fn;
+    }
+    if (track_ && track_->path == pendingAudioExport_->sourcePath && info_) {
+        const std::string& g = !info_->tags.gameEn.empty() ? info_->tags.gameEn : info_->tags.gameJp;
+        if (!g.empty()) return g;
+    }
+    std::string parent = u8(pendingAudioExport_->sourcePath.parent_path().filename());
+    return parent.empty() ? "Other" : parent;
+}
+
+void AppController::submitExportAudioTarget(const fs::path& target)
+{
+    postInbox([this, target] {
+        if (!pendingAudioExport_ || !io_ || target.empty()) return;
+        const PendingAudioExport p = *pendingAudioExport_;
+        pendingAudioExport_.reset();
+        const bool net = options_.allowNetworkPaths || settings_.library.allowNetworkPaths;
+        if (!ui::isPathAllowed(target, net) || (!net && ui::isNetworkRedirected(target))) {
+            postNotice(ui::tr(ui::Str::NtExportFail), {"path rejected"}, true);
+            return;
+        }
+        AudioExportJob job;
+        job.format = p.format;
+        job.isFolder = p.isFolder;
+        job.sourcePath = p.sourcePath;
+        job.subtrack = p.subtrack;
+        job.explicitSubtrack = p.explicitSubtrack;
+        job.outPath = target;
+        job.wavOpts.sampleRate = 44100;
+        job.wavOpts.loopCount = settings_.playback.loopCount;
+        job.wavOpts.cores = settings_.playback.cores;
+        if (!options_.romDir.empty()) job.wavOpts.romDirs.push_back(options_.romDir);
+        io_->queueAudioExport(std::move(job));
+        postNotice(p.format == ExportFormat::Wav ? "Eksportowanie WAV..." : "Eksportowanie MIDI...");
     });
 }
 

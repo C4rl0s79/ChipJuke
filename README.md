@@ -48,10 +48,10 @@ the result immediately, and you can do all of it from the couch with a gamepad.
 
 ## Download
 
-Get **`ChipJuke-1.5.1-win64.zip`** (Windows) or **`ChipJuke-1.5.1-android-arm64.apk`** (Android) from the [Releases](https://github.com/C4rl0s79/ChipJuke/releases) page.
+Get **`ChipJuke-1.5.2-win64.zip`** (Windows) or **`ChipJuke-1.5.2-android-arm64.apk`** (Android) from the [Releases](https://github.com/C4rl0s79/ChipJuke/releases) page.
 
 ### Windows
-1. *(optional)* Verify it in PowerShell: `Get-FileHash ChipJuke-1.5.1-win64.zip -Algorithm SHA256` must match `SHA256SUMS.txt`.
+1. *(optional)* Verify it in PowerShell: `Get-FileHash ChipJuke-1.5.2-win64.zip -Algorithm SHA256` must match `SHA256SUMS.txt`.
 2. Extract the ZIP anywhere (for example `D:\Tools\ChipJuke`).
 3. Run `ChipJuke.exe` and drop a `.vgm` / `.vgz` / `.s98` / `.dro` / `.gym` / `.sid` / `.psf` / `.minipsf` / `.mod` / `.xm` / `.s3m` / `.it` / `.nsf` / `.nsfe` / `.spc` / `.gbs` / `.hes` / `.ay` / `.kss` / `.sap` file or a whole folder onto the window.
 
@@ -59,11 +59,11 @@ Get **`ChipJuke-1.5.1-win64.zip`** (Windows) or **`ChipJuke-1.5.1-android-arm64.
 no DLLs, no Visual C++ redistributable. To uninstall, delete the folder (and `%APPDATA%\ChipJuke`, if it was created).
 
 ### Android
-1. Install **`ChipJuke-1.5.1-android-arm64.apk`** on Android 9+ (API 28+, `arm64-v8a`, OpenGL ES 3.0).
+1. Install **`ChipJuke-1.5.2-android-arm64.apk`** on Android 9+ (API 28+, `arm64-v8a`, OpenGL ES 3.0).
 2. Grant storage access when prompted so ChipJuke can browse your music library and unpack `.zip` archives.
 3. Future updates can be installed directly from **Settings → Update APK** (signed with a persistent release key; all settings and playlists are preserved).
 
-The current version is **1.5.1**. Both Windows (**Settings → Update (GitHub)**) and Android (**Settings → Update APK**) include a built-in updater. Please report problems in
+The current version is **1.5.2**. Both Windows (**Settings → Update (GitHub)**) and Android (**Settings → Update APK**) include a built-in updater. Please report problems in
 [Issues](https://github.com/C4rl0s79/ChipJuke/issues).
 
 ## Features

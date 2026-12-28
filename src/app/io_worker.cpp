@@ -94,6 +94,15 @@ void IoWorker::exportM3u(fs::path file, std::string text, bool overwrite)
     cv_.notify_one();
 }
 
+void IoWorker::queueAudioExport(AudioExportJob job)
+{
+    {
+        std::lock_guard lock(mutex_);
+        audioExportQueue_.push_back(std::move(job));
+    }
+    cv_.notify_one();
+}
+
 void IoWorker::classifyPaths(std::vector<fs::path> paths, std::string tag)
 {
     {
@@ -120,6 +129,7 @@ void IoWorker::post(IoResults& add)
         for (auto& m : add.meta) results_.meta.push_back(std::move(m));
         for (auto& i : add.imports) results_.imports.push_back(std::move(i));
         for (auto& e : add.exports) results_.exports.push_back(std::move(e));
+        for (auto& ae : add.audioExports) results_.audioExports.push_back(std::move(ae));
         for (auto& c : add.classified) results_.classified.push_back(std::move(c));
         for (auto& t : add.classifiedTags) results_.classifiedTags.push_back(std::move(t));
         for (auto& f : add.saveFailures) results_.saveFailures.push_back(std::move(f));
@@ -163,6 +173,7 @@ void IoWorker::loop()
         bool doLoad = false;
         std::optional<ImportJob> imp;
         std::optional<ExportJob> exp;
+        std::optional<AudioExportJob> aexp;
         std::optional<std::pair<std::vector<fs::path>, std::string>> cls;
         std::optional<fs::path> meta;
         bool allowCloud = false;
@@ -171,7 +182,8 @@ void IoWorker::loop()
             std::unique_lock lock(mutex_);
             cv_.wait(lock, [&] {
                 return quit_ || pendingSettings_ || pendingPlaylists_ || loadPlaylists_ || !importQueue_.empty() ||
-                       !exportQueue_.empty() || !classifyQueue_.empty() || !metaQueue_.empty() || !downloadQueue_.empty();
+                       !exportQueue_.empty() || !audioExportQueue_.empty() || !classifyQueue_.empty() ||
+                       !metaQueue_.empty() || !downloadQueue_.empty();
             });
             quitting = quit_;
             st = std::move(pendingSettings_);
@@ -187,6 +199,9 @@ void IoWorker::loop()
                 } else if (!exportQueue_.empty()) {
                     exp = std::move(exportQueue_.front());
                     exportQueue_.pop_front();
+                } else if (!audioExportQueue_.empty()) {
+                    aexp = std::move(audioExportQueue_.front());
+                    audioExportQueue_.pop_front();
                 } else if (!classifyQueue_.empty()) {
                     cls = std::move(classifyQueue_.front());
                     classifyQueue_.pop_front();
@@ -253,6 +268,83 @@ void IoWorker::loop()
                 else d.error = r.error();
             }
             out.exports.push_back(std::move(d));
+        }
+        if (aexp) {
+            AudioExportDone d;
+            d.format = aexp->format;
+            d.isFolder = aexp->isFolder;
+            d.outPath = aexp->outPath;
+            const bool net = allowNetwork_.load(std::memory_order_relaxed);
+            auto runOne = [&](const loader::LoadedTrack& tr, std::uint16_t sub, const fs::path& dst) {
+                if (aexp->format == ExportFormat::Wav) {
+                    WavExportOptions wopts = aexp->wavOpts;
+                    wopts.subtrack = sub;
+                    return exportTrackToWav(tr, dst, wopts, &cancel_);
+                }
+                auto mr = exportTrackToMidi(tr, sub, dst, &cancel_);
+                if (!mr) return Result<void>(mr.error());
+                d.exportedMidiTracks += mr.value().exportedTracks;
+                d.skippedMidiChannels += mr.value().skippedChannels;
+                return Result<void>{};
+            };
+
+            if (!aexp->isFolder) {
+                if (!ui::isPathAllowed(aexp->sourcePath, net) || (!net && ui::isNetworkRedirected(aexp->sourcePath))) {
+                    d.error = makeError(ErrorCode::PathRejected, "source path rejected");
+                } else {
+                    const std::uint16_t reqSub = aexp->explicitSubtrack ? aexp->subtrack : loader::kDefaultSubtrack;
+                    auto lr = loader::loadTrackFromFile(aexp->sourcePath, format::Limits{}, cancel_, reqSub);
+                    if (!lr) {
+                        d.error = lr.error();
+                    } else {
+                        const auto& tr = lr.value();
+                        auto er = runOne(tr, tr.subtrack, aexp->outPath);
+                        if (er) d.exportedFiles = 1;
+                        else d.error = er.error();
+                    }
+                }
+            } else {
+                if (!ui::isPathAllowed(aexp->sourcePath, net) || (!net && ui::isNetworkRedirected(aexp->sourcePath))) {
+                    d.error = makeError(ErrorCode::PathRejected, "source folder rejected");
+                } else {
+                    std::error_code ec;
+                    fs::create_directories(aexp->outPath, ec);
+                    const auto exts = format::supportedExtensions();
+                    std::vector<fs::path> files;
+                    for (fs::directory_iterator it(aexp->sourcePath, fs::directory_options::skip_permission_denied, ec);
+                         !ec && it != fs::directory_iterator(); it.increment(ec)) {
+                        if (cancel_.isCancelled()) break;
+                        const fs::path p = it->path();
+                        if (!it->is_regular_file(ec)) continue;
+                        std::string ext = p.extension().string();
+                        for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        if (std::find(exts.begin(), exts.end(), ext) != exts.end())
+                            files.push_back(p);
+                    }
+                    std::sort(files.begin(), files.end());
+                    const char* outExt = (aexp->format == ExportFormat::Wav) ? ".wav" : ".mid";
+                    for (const fs::path& p : files) {
+                        if (cancel_.isCancelled()) break;
+                        auto lr = loader::loadTrackFromFile(p, format::Limits{}, cancel_, 0);
+                        if (!lr) { ++d.skippedFiles; continue; }
+                        const auto& tr = lr.value();
+                        const std::uint16_t nSub = tr.subtrackCount > 0 ? tr.subtrackCount : 1u;
+                        const std::string stem = p.stem().string();
+                        for (std::uint16_t sub = 0; sub < nSub; ++sub) {
+                            if (cancel_.isCancelled()) break;
+                            std::string fname = stem;
+                            if (nSub > 1) fname += "_" + std::to_string(static_cast<unsigned>(sub) + 1u);
+                            fname += outExt;
+                            auto er = runOne(tr, sub, aexp->outPath / fs::path(reinterpret_cast<const char8_t*>(fname.c_str())));
+                            if (er) ++d.exportedFiles;
+                            else ++d.skippedFiles;
+                        }
+                    }
+                    if (d.exportedFiles == 0 && d.skippedFiles > 0 && !d.error)
+                        d.error = makeError(ErrorCode::DecoderFailure, "no tracks exported from folder");
+                }
+            }
+            out.audioExports.push_back(std::move(d));
         }
         if (cls) {
             std::vector<ClassifiedPath> done;

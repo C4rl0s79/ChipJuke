@@ -12,7 +12,7 @@ namespace {
 
 std::atomic<bool> g_open{false};
 
-enum class Kind { Files, Folder, FoldersRoot, Import, Export };
+enum class Kind { Files, Folder, FoldersRoot, Import, Export, ExportAudio };
 struct Target {
     AppController* controller;
     Kind kind;
@@ -71,6 +71,12 @@ void SDLCALL onSelected(void* userdata, const char* const* files, int /*filter*/
             const std::filesystem::path f = toPath(files[0]);
             if (f.has_parent_path()) t->controller->recordRecentFolder(f.parent_path());
             t->controller->submitExportM3u(f, true);   // systemowe okno potwierdzilo zastapienie
+            break;
+        }
+        case Kind::ExportAudio: {
+            const std::filesystem::path f = toPath(files[0]);
+            if (f.has_parent_path()) t->controller->recordRecentFolder(f.parent_path());
+            t->controller->submitExportAudioTarget(f);
             break;
         }
         }
@@ -163,6 +169,41 @@ void showExportM3uDialog(SDL_Window* window, AppController& controller)
     };
     SDL_ShowSaveFileDialog(onSelected, &target, window, filters,
                            static_cast<int>(sizeof(filters) / sizeof(filters[0])), "playlist.m3u8");
+}
+
+void showExportWavDialog(SDL_Window* window, AppController& controller)
+{
+    if (!begin()) return;
+    static Target target;
+    target = {&controller, Kind::ExportAudio};
+    static const SDL_DialogFileFilter filters[] = {
+        {"WAV audio (*.wav)", "wav"},
+    };
+    static std::string suggested;
+    suggested = controller.pendingExportSuggestedName();
+    SDL_ShowSaveFileDialog(onSelected, &target, window, filters, 1, suggested.c_str());
+}
+
+void showExportMidiDialog(SDL_Window* window, AppController& controller)
+{
+    if (!begin()) return;
+    static Target target;
+    target = {&controller, Kind::ExportAudio};
+    static const SDL_DialogFileFilter filters[] = {
+        {"Standard MIDI (*.mid)", "mid"},
+    };
+    static std::string suggested;
+    suggested = controller.pendingExportSuggestedName();
+    SDL_ShowSaveFileDialog(onSelected, &target, window, filters, 1, suggested.c_str());
+}
+
+void showExportAudioFolderDialog(SDL_Window* window, AppController& controller)
+{
+    if (!begin()) return;
+    static Target target;
+    target = {&controller, Kind::ExportAudio};
+    static std::string defLoc;
+    SDL_ShowOpenFolderDialog(onSelected, &target, window, defaultLocationFor(controller, defLoc), false);
 }
 
 } // namespace vgmplay::app

@@ -3,6 +3,7 @@
 add_library(vgmplay_app STATIC
     app_controller.cpp
     app_playlists.cpp
+    exporter.cpp
     io_worker.cpp
     win_updater.cpp
 )

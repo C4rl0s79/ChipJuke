@@ -7,6 +7,7 @@
 // Zamkniecie (destruktor): dopisuje zaleglosci zapisu (ustawienia, playlisty, cache), porzuca reszte.
 #pragma once
 
+#include "exporter.hpp"
 #include "vgmplay/library.hpp"
 #include "vgmplay/playlist.hpp"
 #include "vgmplay/settings.hpp"
@@ -47,6 +48,27 @@ struct ExportDone {
     std::optional<Error> error;
 };
 
+struct AudioExportJob {
+    ExportFormat format = ExportFormat::Wav;
+    bool isFolder = false;
+    std::filesystem::path sourcePath;
+    std::uint16_t subtrack = 0;
+    bool explicitSubtrack = false;
+    std::filesystem::path outPath;   // plik docelowy (gdy !isFolder) lub katalog (gdy isFolder)
+    WavExportOptions wavOpts;
+};
+
+struct AudioExportDone {
+    ExportFormat format = ExportFormat::Wav;
+    bool isFolder = false;
+    std::filesystem::path outPath;
+    std::size_t exportedFiles = 0;
+    std::size_t skippedFiles = 0;
+    std::size_t exportedMidiTracks = 0;
+    std::size_t skippedMidiChannels = 0;
+    std::optional<Error> error;
+};
+
 // Wynik rozpoznania sciezek (plik / katalog) na watku roboczym - UI nie dotyka dysku.
 struct ClassifiedPath {
     std::filesystem::path path;
@@ -63,12 +85,14 @@ struct IoResults {
     std::vector<MetaResult> meta;
     std::vector<ImportDone> imports;
     std::vector<ExportDone> exports;
+    std::vector<AudioExportDone> audioExports;
     std::vector<std::vector<ClassifiedPath>> classified;   // jedna paczka na wywolanie classifyPaths()
     std::vector<std::string> classifiedTags;               // tag przekazany do classifyPaths(); ten sam indeks co `classified`
     std::vector<SaveFailure> saveFailures;
     [[nodiscard]] bool empty() const
     {
-        return !playlists && meta.empty() && imports.empty() && exports.empty() && classified.empty() && saveFailures.empty();
+        return !playlists && meta.empty() && imports.empty() && exports.empty() && audioExports.empty() &&
+               classified.empty() && saveFailures.empty();
     }
 };
 
@@ -95,6 +119,7 @@ public:
     // (limit 999), nigdy nie nadpisuje istniejacego pliku. overwrite=true (systemowe okno zapisu, gdzie uzytkownik potwierdzil
     // zastapienie): atomowa zamiana pliku. Faktyczna nazwa wraca w ExportDone::written.
     void exportM3u(std::filesystem::path file, std::string text, bool overwrite = false);
+    void queueAudioExport(AudioExportJob job);
     // Rozpoznanie plik/katalog dla listy sciezek (dysk tylko na watku workera); wynik: IoResults::classified.
     // `tag` wraca bez zmian w IoResults::classifiedTags (np. nazwa playlisty docelowej z chwili zlecenia).
     void classifyPaths(std::vector<std::filesystem::path> paths, std::string tag = {});
@@ -128,6 +153,7 @@ private:
         bool overwrite = false;
     };
     std::deque<ExportJob> exportQueue_;
+    std::deque<AudioExportJob> audioExportQueue_;
     std::deque<std::pair<std::vector<std::filesystem::path>, std::string>> classifyQueue_;
     std::deque<std::filesystem::path> metaQueue_;
     std::deque<std::filesystem::path> downloadQueue_;

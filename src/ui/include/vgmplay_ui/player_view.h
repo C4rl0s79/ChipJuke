@@ -191,6 +191,11 @@ public:
     virtual void addPaths(std::vector<std::filesystem::path>) {}     // pliki i foldery -> aktywna playlista
     virtual void playFolderTrack(const std::vector<FolderTrackRef>& /*folderTracks*/, std::size_t /*index*/) {}
     virtual void addSingleTrackToPlaylist(const std::filesystem::path& /*path*/, std::uint16_t /*subtrack*/, bool /*explicitSubtrack*/) {}
+    virtual void addTrackAsNewPlaylist(const std::filesystem::path& /*path*/, std::uint16_t /*subtrack*/, bool /*explicitSubtrack*/) {}
+    virtual void requestExportTrackWav(const std::filesystem::path& /*path*/, std::uint16_t /*subtrack*/, bool /*explicitSubtrack*/) {}
+    virtual void requestExportTrackMidi(const std::filesystem::path& /*path*/, std::uint16_t /*subtrack*/, bool /*explicitSubtrack*/) {}
+    virtual void requestExportFolderWav(const std::filesystem::path& /*folder*/) {}
+    virtual void requestExportFolderMidi(const std::filesystem::path& /*folder*/) {}
     virtual void requestMetaForPaths(std::vector<std::filesystem::path>) {}
     virtual void addFolderAsNewPlaylist(const std::filesystem::path&) {}
     virtual void loadFolderToActivePlaylist(const std::filesystem::path&) {}   // laduje folder wg ustawienia (zastap aktywna / osobne playlisty)

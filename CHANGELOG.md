@@ -5,6 +5,15 @@ Pre-release suffixes (`-rc1`) are stored in `VGMPLAY_VERSION_SUFFIX` in `CMakeLi
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-28
+
+### Added
+- **WAV & MIDI export (single track & batch folder)** in context menus (`Playlist`, `Folders`, and `Folder Tracks`):
+  - **Export to WAV**: offline 16-bit 44.1 kHz stereo PCM rendering using active chip cores, loop count, and 10 Hz DC blocker.
+  - **Export to MIDI (`.mid`, SMF Type 1)**: converts `chipstate::Pattern` melodic notes across VGM/S98/DRO/GYM, GME, tracker modules, SID, and PSF (skipping unsupported/non-melodic channels with a summary notice).
+  - **Windows & Android output**: Windows uses native Save File / Select Folder dialogs; Android saves to `Download/ChipJuke/<wav|midi>/<game>/<track>` (with scoped storage fallback).
+- **Add track as new playlist**: right-click context menu option for tracks in both active playlists and the Folders browser.
+
 ## [1.5.1] - 2026-12-28
 
 ### Added

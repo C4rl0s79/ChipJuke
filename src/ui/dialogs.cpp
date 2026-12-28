@@ -254,6 +254,11 @@ void PlayerScreen::confirmDialog(const PlayerView& view, PlayerActions& actions)
         break;
     case DlgKind::EntryMenu: {
         const bool cloud = entryIsCloud(view, d.index);
+        const playlist::Entry* ent = nullptr;
+        if (view.playlists && view.playlists->playlistCount() > 0) {
+            const auto& pl = view.playlists->playlist(view.playlists->activeIndex());
+            if (d.index < pl.entries.size()) ent = &pl.entries[d.index];
+        }
         switch (d.sel) {
         case 0: actions.playEntry(d.index); break;
         case 1: actions.removeEntry(d.index); break;
@@ -267,6 +272,15 @@ void PlayerScreen::confirmDialog(const PlayerView& view, PlayerActions& actions)
             break;
         }
         case 4:
+            if (ent) actions.addTrackAsNewPlaylist(ent->path, ent->subtrack, !ent->expandable);
+            break;
+        case 5:
+            if (ent) actions.requestExportTrackWav(ent->path, ent->subtrack, !ent->expandable);
+            break;
+        case 6:
+            if (ent) actions.requestExportTrackMidi(ent->path, ent->subtrack, !ent->expandable);
+            break;
+        case 7:
             if (cloud) actions.downloadEntry(d.index);
             break;
         default: break;
@@ -287,6 +301,12 @@ void PlayerScreen::confirmDialog(const PlayerView& view, PlayerActions& actions)
         case 2:
             if (!ctxPath_.empty()) actions.addFolderAsNewPlaylist(ctxPath_);
             break;
+        case 3:
+            if (!ctxPath_.empty()) actions.requestExportFolderWav(ctxPath_);
+            break;
+        case 4:
+            if (!ctxPath_.empty()) actions.requestExportFolderMidi(ctxPath_);
+            break;
         default: break;
         }
         break;
@@ -300,6 +320,15 @@ void PlayerScreen::confirmDialog(const PlayerView& view, PlayerActions& actions)
             if (!ctxPath_.empty()) actions.addSingleTrackToPlaylist(ctxPath_, ctxSubtrack_, ctxExplicitSubtrack_);
             break;
         case 2:
+            if (!ctxPath_.empty()) actions.addTrackAsNewPlaylist(ctxPath_, ctxSubtrack_, ctxExplicitSubtrack_);
+            break;
+        case 3:
+            if (!ctxPath_.empty()) actions.requestExportTrackWav(ctxPath_, ctxSubtrack_, ctxExplicitSubtrack_);
+            break;
+        case 4:
+            if (!ctxPath_.empty()) actions.requestExportTrackMidi(ctxPath_, ctxSubtrack_, ctxExplicitSubtrack_);
+            break;
+        case 5:
             if (ctxExplicitSubtrack_ && !ctxPath_.empty()) actions.addPaths({ctxPath_});
             break;
         default: break;
@@ -889,17 +918,20 @@ void PlayerScreen::drawDialog(const PlayerView& view, PlayerActions& actions, fl
     }
     case DlgKind::EntryMenu:
         title = tr(Str::PanelPlaylist);
-        items = {tr(Str::MenuPlay), tr(Str::MenuRemove), tr(Str::MenuMoveUp), tr(Str::MenuMoveDown)};
+        items = {tr(Str::MenuPlay), tr(Str::MenuRemove), tr(Str::MenuMoveUp), tr(Str::MenuMoveDown),
+                 tr(Str::MenuAddTrackAsNewPl), tr(Str::MenuExportTrackWav), tr(Str::MenuExportTrackMidi)};
         if (entryIsCloud(view, dlg_.index)) items.emplace_back(tr(Str::MenuDownload));
         items.emplace_back(tr(Str::MenuCancel));
         break;
     case DlgKind::FolderMenu:
         title = tr(Str::FoldersTitle);
-        items = {tr(Str::MenuOpenFolder), tr(Str::MenuAddFolderToActivePl), tr(Str::MenuAddFolderAsNewPl), tr(Str::MenuCancel)};
+        items = {tr(Str::MenuOpenFolder), tr(Str::MenuAddFolderToActivePl), tr(Str::MenuAddFolderAsNewPl),
+                 tr(Str::MenuExportFolderWav), tr(Str::MenuExportFolderMidi), tr(Str::MenuCancel)};
         break;
     case DlgKind::FolderTrackMenu:
         title = tr(Str::FolderTracksTitle);
-        items = {tr(Str::MenuPlay), tr(Str::MenuAddToActivePl)};
+        items = {tr(Str::MenuPlay), tr(Str::MenuAddToActivePl), tr(Str::MenuAddTrackAsNewPl),
+                 tr(Str::MenuExportTrackWav), tr(Str::MenuExportTrackMidi)};
         if (ctxExplicitSubtrack_) items.emplace_back(tr(Str::MenuAddAllFromFile));
         items.emplace_back(tr(Str::MenuCancel));
         break;
