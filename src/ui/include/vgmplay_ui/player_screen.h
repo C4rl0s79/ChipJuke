@@ -204,7 +204,7 @@ private:
     bool bindSynced_ = false;
     bool settingsOpen_ = false;
     int setSel_ = 0;
-    int setTab_ = 0;      // 0 = Wszystkie, 1 = Audio, 2 = Wyglad, 3 = Biblioteka
+    int setTab_ = 0;      // 0 = Wszystkie, 1 = Audio, 2 = Wyglad, 3 = Biblioteka, 4 = Rdzenie
     int setScroll_ = 0;
     std::uint64_t seenNotice_ = 0;
     long long plSel_ = 0;

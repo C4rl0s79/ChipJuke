@@ -235,12 +235,56 @@ TEST_SUITE("ui/channel_scopes")
         ChannelScopeBuffer cs;
         for (std::uint64_t s = 0; s < 2048; s += 512) {
             ScopeBlock* b = makeBlock(keep, 1, s, 512);
-            addStream(*b, 0, 0, true, loud);
+            addStream(*b, 0, 0, true, sine100);
             cs.push(*b);
         }
         std::vector<float> w;
         REQUIRE(cs.extract(0, 0, 100000, 300, w));   // pozycja daleko za koncem
-        for (float v : w) CHECK(v == doctest::Approx(0.8f));
+        REQUIRE(w.size() == 300);
+        float pk = 0.0f;
+        for (float v : w) {
+            CHECK(std::fabs(v) <= 0.55f);
+            pk = std::max(pk, std::fabs(v));
+        }
+        CHECK(pk > 0.4f);
+    }
+
+    TEST_CASE("DC blocker usuwa staly offset (np. NES DPCM) z oscyloskopu i VU")
+    {
+        std::vector<std::unique_ptr<ScopeBlock>> keep;
+        ChannelScopeBuffer cs;
+        auto dpcmLike = [](std::uint64_t i) -> float {
+            // Unipolarny sygnal 0.70 + 0.15 * sin(...) jak NES DPCM (0..+127).
+            return 0.70f + 0.15f * std::sin(2.0f * 3.14159265f * static_cast<float>(i % 100) / 100.0f);
+        };
+        // ~0.25 s (12288 klatek) na ustalenie 10 Hz DC blockera.
+        for (std::uint64_t s = 0; s < 12288; s += 512) {
+            ScopeBlock* b = makeBlock(keep, 1, s, 512);
+            addStream(*b, 0, 0, true, dpcmLike);
+            cs.push(*b);
+        }
+        std::vector<float> w;
+        REQUIRE(cs.extract(0, 0, 10000, 256, w));
+        float mean = 0.0f;
+        float pk = 0.0f;
+        for (float v : w) {
+            mean += v;
+            pk = std::max(pk, std::fabs(v));
+        }
+        mean /= static_cast<float>(w.size());
+        CHECK(std::fabs(mean) < 0.03f);
+        CHECK(pk == doctest::Approx(0.15f).epsilon(0.03));
+
+        // Staly offset bez oscylacji (np. DPCM w spoczynku) wygasza VU do zera.
+        ChannelScopeBuffer csIdle;
+        for (std::uint64_t s = 0; s < 24576; s += 512) {
+            ScopeBlock* b = makeBlock(keep, 1, s, 512);
+            addStream(*b, 0, 0, true, loud);
+            csIdle.push(*b);
+        }
+        float idlePk = 1.0f;
+        REQUIRE(csIdle.peak(0, 0, 24000, 512, idlePk));
+        CHECK(idlePk < 0.02f);
     }
 }
 

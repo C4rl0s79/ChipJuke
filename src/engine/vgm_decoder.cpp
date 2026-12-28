@@ -23,6 +23,11 @@ using detail::TapVgmPlayer;
 constexpr std::uint32_t kMinRate = 8000;
 constexpr std::uint32_t kMaxRate = 768000;
 constexpr float kInvInt32 = 1.0f / 2147483648.0f;
+// Wewnetrzny zapas dynamiki w PlayerA (-18 dB) dla ukladow z duzym offsetem stalym (NES DPCM)
+// lub dodatnim volumeModifier (volGain > 1.0): SampleConv_toS32 w libvgm tnie do [-1, +1]
+// przed naszym DC blockerem, co obcinalo pozostale kanaly jeszcze wewnatrz PlayerA.
+constexpr INT32 kPlayerHeadroomVol = 0x2000; // 1/8 w 16.16 fixed point
+constexpr float kHeadroomScale = 8.0f;
 
 // Pierscien ostatnich komunikatow libvgm: staly rozmiar, bez alokacji (callback leci synchronicznie
 // z wnetrza Render/Seek).
@@ -173,8 +178,8 @@ public:
             const std::uint32_t n = std::min<std::uint32_t>(bytes / 8u, frames);
             const std::int32_t* s = scratch_.data();
             for (std::uint32_t i = 0; i < n; ++i) {
-                const float l = static_cast<float>(s[2 * i + 0]) * kInvInt32;
-                const float r = static_cast<float>(s[2 * i + 1]) * kInvInt32;
+                const float l = static_cast<float>(s[2 * i + 0]) * (kInvInt32 * headroomComp_);
+                const float r = static_cast<float>(s[2 * i + 1]) * (kInvInt32 * headroomComp_);
                 out[2 * i + 0] = l;
                 out[2 * i + 1] = r;
                 if (scope) {
@@ -303,6 +308,7 @@ private:
         pos_ = 0;
         fadeRequested_ = false;
         nonLoopFade_ = false;
+        headroomComp_ = 1.0f;
         lastError_.clear();
     }
 
@@ -487,14 +493,19 @@ private:
         }
 
         bool hasLoop = vhdr.hasLoop() && !scan.loopDisabled;
+        std::int32_t songVolGain = 0x10000;
         if (tap_) {
             const VGM_HEADER* hdr = tap_->GetFileHeader();
             hasLoop = hdr->loopOfs != 0;
             info.versionBcd = hdr->fileVer;
+            PLR_SONG_INFO song{};
+            if (plr_->GetSongInfo(song) == 0) songVolGain = song.volGain;
         } else {
             PLR_SONG_INFO song{};
-            if (plr_->GetSongInfo(song) == 0)
+            if (plr_->GetSongInfo(song) == 0) {
                 hasLoop = hasLoop && (song.loopTick != static_cast<UINT32>(-1));
+                songVolGain = song.volGain;
+            }
         }
 
         // Konfiguracja petli/wyciszenia/ciszy.
@@ -522,6 +533,16 @@ private:
 
         // Uklady, rdzenie, kanaly.
         if (auto r = buildLayoutAndCores(info, scan); !r.ok()) return r.error();
+
+        bool needsHeadroom = songVolGain > 0x18000; // > 1.5x (+3.5 dB) z naglowka VGM
+        for (const DevRef& d : devs_) {
+            if (d.devId == DEVID_NES_APU) { needsHeadroom = true; break; }
+        }
+        headroomComp_ = needsHeadroom ? kHeadroomScale : 1.0f;
+        if (needsHeadroom) {
+            pc.masterVol = kPlayerHeadroomVol;
+            pa_->SetConfiguration(pc);
+        }
 
         scratch_.assign(static_cast<std::size_t>(cfg_.maxBlockFrames) * 2u, 0);
         return info;
@@ -674,6 +695,7 @@ private:
     bool ended_ = false;
     bool nonLoopFade_ = false;
     bool fadeRequested_ = false;
+    float headroomComp_ = 1.0f;
     std::uint64_t fadeStartNonLoop_ = 0;
 };
 

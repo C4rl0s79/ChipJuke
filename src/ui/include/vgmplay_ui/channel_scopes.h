@@ -50,6 +50,8 @@ private:
         bool valid = false;            // ostatni opis mial flage dostepnosci
         std::uint64_t begin = 0, end = 0;
         std::vector<float> data;       // kCapacity (alokowane przy pierwszym uzyciu)
+        float dcX1 = 0.0f;             // stan filtru DC blocker (~10 Hz) dla oscyloskopu i VU
+        float dcY1 = 0.0f;
     };
     const Slot* find(DeviceId device, std::uint16_t channel) const;
     bool isLive(const Slot& s) const { return s.valid && s.end == lastEnd_ && s.end > s.begin; }

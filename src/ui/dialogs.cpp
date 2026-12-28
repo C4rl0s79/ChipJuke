@@ -27,17 +27,19 @@ using namespace detail;
 
 namespace {
 
-constexpr int kSettingsRows = 21;   // 0..17 jak wyzej, 18 rdzen YM2151, 19 filtr LPF, 20 filtr HPF
-constexpr int kSettingsTabs = 4;    // 0 = Wszystkie, 1 = Audio, 2 = Wyglad, 3 = Biblioteka
+constexpr int kSettingsRows = 33;   // 0..17 podstawowe, 18 YM2151, 19..20 LPF/HPF, 21..32 pozostale rdzenie
+constexpr int kSettingsTabs = 5;    // 0 = Wszystkie, 1 = Audio, 2 = Wyglad, 3 = Biblioteka, 4 = Rdzenie
 
-// Przypisanie wiersza ustawien do zakladki (1=Audio, 2=Wyglad, 3=Biblioteka).
+// Przypisanie wiersza ustawien do zakladki (1=Audio, 2=Wyglad, 3=Biblioteka, 4=Rdzenie).
 int settingsRowTab(int row)
 {
     switch (row) {
-    case 0: case 1: case 2: case 3: case 4: case 18: case 19: case 20: return 1; // Audio i odtwarzanie
+    case 0: case 1: case 2: case 3: case 4: case 19: case 20: return 1; // Audio i odtwarzanie
     case 5: case 6: case 7: case 9: case 11: case 12: case 13: case 14: case 15: return 2; // Wyglad
     case 8: case 10: case 16: case 17: return 3; // Biblioteka i sterowanie
-    default: return 1;
+    case 18:
+    default:
+        return (row == 18 || row >= 21) ? 4 : 1; // Rdzenie emulacji
     }
 }
 
@@ -51,22 +53,77 @@ std::vector<int> settingsRowsForTab(int tab)
 }
 constexpr std::uint32_t kFccNuked = 0x4E554B45u; // 'NUKE'
 constexpr std::uint32_t kFccMame  = 0x4D414D45u; // 'MAME'
+constexpr std::uint32_t kFccNsfp  = 0x4E534650u; // 'NSFP'
+constexpr std::uint32_t kFccGpgx  = 0x47504758u; // 'GPGX'
+constexpr std::uint32_t kFccGens  = 0x47454E53u; // 'GENS'
+constexpr std::uint32_t kFccEmu   = 0x454D5500u; // 'EMU\0'
+constexpr std::uint32_t kFccSboy  = 0x53424F59u; // 'SBOY'
+constexpr std::uint32_t kFccMaxm  = 0x4D41584Du; // 'MAXM'
+constexpr std::uint32_t kFccCtr   = 0x43545200u; // 'CTR\0'
+constexpr std::uint32_t kFccVbel  = 0x5642454Cu; // 'VBEL'
 
-bool isYm2151Nuked(const std::vector<CoreChoice>& cores)
+struct CoreOpt {
+    std::uint32_t id;
+    const char* name;
+};
+
+struct CoreRowDef {
+    int row;
+    Str label;
+    ChipType type;
+    std::uint8_t count;
+    CoreOpt opts[3]; // opts[0] = domyslny rdzen wg chip_map.cpp
+};
+
+constexpr CoreRowDef kCoreRows[] = {
+    {18, Str::SetYm2151Core,  ChipType::YM2151,     2, {{kFccNuked, "Nuked OPM"}, {kFccMame, "MAME"}, {}}},
+    {21, Str::SetNesApuCore,  ChipType::NesApu,     2, {{kFccMame, "MAME"}, {kFccNsfp, "NSFPlay"}, {}}},
+    {22, Str::SetYm2612Core,  ChipType::YM2612,     3, {{kFccGpgx, "GPGX"}, {kFccNuked, "Nuked OPN2"}, {kFccGens, "Gens"}}},
+    {23, Str::SetYm3812Core,  ChipType::YM3812,     2, {{kFccMame, "MAME"}, {kFccNuked, "Nuked OPL3"}, {}}},
+    {24, Str::SetYmf262Core,  ChipType::YMF262,     2, {{kFccMame, "MAME"}, {kFccNuked, "Nuked OPL3"}, {}}},
+    {25, Str::SetYm2413Core,  ChipType::YM2413,     3, {{kFccEmu, "EMU2413"}, {kFccMame, "MAME"}, {kFccNuked, "Nuked OPLL"}}},
+    {26, Str::SetGbDmgCore,   ChipType::GameBoyDMG, 2, {{kFccSboy, "SameBoy"}, {kFccMame, "MAME"}, {}}},
+    {27, Str::SetSn76496Core, ChipType::SN76496,    2, {{kFccMame, "MAME"}, {kFccMaxm, "Maxim"}, {}}},
+    {28, Str::SetAy8910Core,  ChipType::AY8910,     2, {{kFccEmu, "EMU2149"}, {kFccMame, "MAME"}, {}}},
+    {29, Str::SetQsoundCore,  ChipType::QSound,     2, {{kFccMame, "MAME"}, {kFccCtr, "superctr"}, {}}},
+    {30, Str::SetSaa1099Core, ChipType::SAA1099,    2, {{kFccMame, "MAME"}, {kFccVbel, "Valley Bell"}, {}}},
+    {31, Str::SetRf5c68Core,  ChipType::RF5C68,     2, {{kFccMame, "MAME"}, {kFccGens, "Gens"}, {}}},
+    {32, Str::SetRf5c164Core, ChipType::RF5C164,    2, {{kFccMame, "MAME"}, {kFccGens, "Gens"}, {}}},
+};
+
+const CoreRowDef* coreDefForRow(int row) noexcept
 {
-    for (const CoreChoice& c : cores)
-        if (c.type == ChipType::YM2151 && c.instance == 0) return c.coreId != kFccMame;
-    return true; // domyslny rdzen w chip_map.cpp to Nuked OPM
+    for (const CoreRowDef& d : kCoreRows)
+        if (d.row == row) return &d;
+    return nullptr;
 }
 
-void setYm2151Nuked(std::vector<CoreChoice>& cores, bool nuked)
+std::uint8_t activeCoreIndex(const CoreRowDef& def, const std::vector<CoreChoice>& cores) noexcept
 {
+    std::uint32_t cur = def.opts[0].id;
+    for (const CoreChoice& c : cores) {
+        if (c.type == def.type && c.instance == 0) {
+            cur = c.coreId;
+            break;
+        }
+    }
+    for (std::uint8_t i = 0; i < def.count; ++i)
+        if (def.opts[i].id == cur) return i;
+    return 0;
+}
+
+void cycleChipCore(std::vector<CoreChoice>& cores, const CoreRowDef& def, int dir)
+{
+    const int cur = static_cast<int>(activeCoreIndex(def, cores));
+    const int n = static_cast<int>(def.count);
+    const int next = ((cur + (dir < 0 ? -1 : 1)) % n + n) % n;
+    const std::uint32_t nextId = def.opts[next].id;
     cores.erase(std::remove_if(cores.begin(), cores.end(),
-                               [](const CoreChoice& c) { return c.type == ChipType::YM2151; }),
+                               [&](const CoreChoice& c) { return c.type == def.type; }),
                 cores.end());
-    if (!nuked) {
-        cores.push_back(CoreChoice{ChipType::YM2151, 0, kFccMame});
-        cores.push_back(CoreChoice{ChipType::YM2151, 1, kFccMame});
+    if (nextId != def.opts[0].id) {
+        cores.push_back(CoreChoice{def.type, 0, nextId});
+        cores.push_back(CoreChoice{def.type, 1, nextId});
     }
 }
 
@@ -323,9 +380,6 @@ void PlayerScreen::changeSetting(int row, int dir, const PlayerView& view, Playe
                                         ? settings::FolderClickMode::SeparatePlaylists
                                         : settings::FolderClickMode::ReplaceActive;
         break;
-    case 18:
-        setYm2151Nuked(s.playback.cores, !isYm2151Nuked(s.playback.cores));
-        break;
     case 19: {
         const int cur = static_cast<int>(s.playback.lpfMode);
         s.playback.lpfMode = static_cast<LpfMode>((cur + dir + 3) % 3);
@@ -334,7 +388,12 @@ void PlayerScreen::changeSetting(int row, int dir, const PlayerView& view, Playe
     case 20:
         s.playback.hpfFilter = !s.playback.hpfFilter;
         break;
-    default: return;
+    default:
+        if (const CoreRowDef* cd = coreDefForRow(row)) {
+            cycleChipCore(s.playback.cores, *cd, dir);
+            break;
+        }
+        return;
     }
     actions.applySettings(s);
 }
@@ -507,8 +566,8 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
     }
     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), col32(p.focusBorder), 0.0f, 0, 2.0f * dpi);
 
-    // Pasek zakladek: Wszystkie | Audio | Wyglad | Biblioteka (LB/RB lub klik).
-    const Str tabStrs[kSettingsTabs] = {Str::SetTabAll, Str::SetTabAudio, Str::SetTabUi, Str::SetTabLibrary};
+    // Pasek zakladek: Wszystkie | Audio | Wyglad | Biblioteka | Rdzenie (LB/RB lub klik).
+    const Str tabStrs[kSettingsTabs] = {Str::SetTabAll, Str::SetTabAudio, Str::SetTabUi, Str::SetTabLibrary, Str::SetTabCores};
     const float tabY = y0 + bar + 3.0f * dpi;
     const float tabGap = 4.0f * dpi;
     const float tabW = (bw - 24.0f * dpi - tabGap * static_cast<float>(kSettingsTabs - 1)) / static_cast<float>(kSettingsTabs);
@@ -591,12 +650,16 @@ void PlayerScreen::drawSettings(const PlayerView& view, PlayerActions& actions, 
                            ? Str::SetFolderModeSeparate
                            : Str::SetFolderModeReplace),
                     true});
-    rows.push_back({Str::SetYm2151Core, isYm2151Nuked(s.playback.cores) ? "Nuked OPM" : "MAME", true});
+    rows.push_back({Str::SetYm2151Core, kCoreRows[0].opts[activeCoreIndex(kCoreRows[0], s.playback.cores)].name, true});
     rows.push_back({Str::SetWarmFilter,
                     tr(s.playback.lpfMode == LpfMode::High ? Str::SetLpfHigh
                        : s.playback.lpfMode == LpfMode::Lo ? Str::SetLpfLo : Str::SetLpfOff),
                     true});
     rows.push_back({Str::SetHpfFilter, tr(s.playback.hpfFilter ? Str::SetFilterOn : Str::SetFilterOff), true});
+    for (std::size_t k = 1; k < std::size(kCoreRows); ++k) {
+        const CoreRowDef& cd = kCoreRows[k];
+        rows.push_back({cd.label, cd.opts[activeCoreIndex(cd, s.playback.cores)].name, true});
+    }
 
     const float listTop = tabY + tabH + lh * 0.4f;
     const float listBottom = y0 + bh - footerH;

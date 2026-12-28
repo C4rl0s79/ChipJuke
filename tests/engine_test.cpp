@@ -930,4 +930,69 @@ TEST_SUITE("engine/live-compare")
                 " with extra ", rig.scopeBlocksWithExtra);
         CHECK(std::sqrt(d / n) < 0.01 * std::sqrt(s / n) + 1e-6);
     }
+
+    TEST_CASE("VgmDecoder: NES APU z DPCM DC=127 i volumeModifier=0x27 nie obcina Square 1 w PlayerA")
+    {
+        // Minimalny VGM v1.61 z NES APU (1.789773 MHz), volumeModifier = 0x27 (~2.33x),
+        // DPCM DAC ustawiony na 0x7F (+127) oraz aktywny Square 1 (A4 ~440 Hz, glosnosc 15).
+        std::vector<std::uint8_t> vgm(0xC0, 0x00);
+        auto put32 = [&](std::size_t ofs, std::uint32_t v) {
+            vgm[ofs + 0] = static_cast<std::uint8_t>(v & 0xFF);
+            vgm[ofs + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFF);
+            vgm[ofs + 2] = static_cast<std::uint8_t>((v >> 16) & 0xFF);
+            vgm[ofs + 3] = static_cast<std::uint8_t>((v >> 24) & 0xFF);
+        };
+        std::memcpy(vgm.data(), "Vgm ", 4);
+        put32(0x08, 0x00000161u);     // v1.61
+        put32(0x34, 0xC0u - 0x34u);   // data offset -> 0xC0
+        vgm[0x7C] = 0x27u;            // volumeModifier (~2.33x)
+        put32(0x84, 1789773u);        // NES APU clock
+
+        auto wr = [&](std::uint8_t reg, std::uint8_t val) {
+            vgm.push_back(0xB4);
+            vgm.push_back(reg);
+            vgm.push_back(val);
+        };
+        wr(0x15, 0x0Fu); // wlacz Squ1..Noi
+        wr(0x11, 0x7Fu); // DPCM DAC = +127 (duza skladowa stala)
+        wr(0x00, 0xBFu); // Squ1: duty 50%, constant volume 15
+        wr(0x01, 0x00u);
+        wr(0x02, 0xFDu); // ~440 Hz
+        wr(0x03, 0x08u); // length + reload
+        for (int i = 0; i < 6; ++i) {
+            vgm.push_back(0x61);
+            vgm.push_back(0x10);
+            vgm.push_back(0x27); // wait 10000 samples (~0.23 s)
+        }
+        vgm.push_back(0x66);
+        put32(0x18, 60000u);          // total samples
+        put32(0x04, static_cast<std::uint32_t>(vgm.size() - 4));
+
+        DecoderConfig dc;
+        dc.sampleRate = 44100;
+        auto dec = makeVgmDecoder();
+        REQUIRE(dec->open(vgm, dc));
+        REQUIRE(dec->start());
+
+        std::vector<float> buf(2 * 4096);
+        double sum = 0.0, sumSq = 0.0;
+        std::size_t count = 0;
+        for (int blk = 0; blk < 10; ++blk) {
+            const auto r = dec->render(buf.data(), 4096, nullptr);
+            for (std::size_t i = 0; i < r.frames; ++i) {
+                const float x = buf[2 * i];
+                sum += x;
+                sumSq += static_cast<double>(x) * x;
+                ++count;
+            }
+            if (r.ended) break;
+        }
+        REQUIRE(count > 4096);
+        const double mean = sum / static_cast<double>(count);
+        const double acVar = std::max(0.0, (sumSq / static_cast<double>(count)) - mean * mean);
+        const double acRms = std::sqrt(acVar);
+        // Bez zapasu dynamiki PlayerA obcinal calosc do +1.0 (acRms ~ 0); ze sprawnym Square 1 acRms > 0.1.
+        CHECK(mean > 1.0);
+        CHECK(acRms > 0.10);
+    }
 }
