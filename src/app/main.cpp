@@ -396,6 +396,12 @@ int main()
         case DialogRequest::SelectFoldersRoot: vgmplay::app::showSelectFoldersRootDialog(window, *controller); break;
         case DialogRequest::ImportM3u: vgmplay::app::showImportM3uDialog(window, *controller); break;
         case DialogRequest::ExportM3u: vgmplay::app::showExportM3uDialog(window, *controller); break;
+        case DialogRequest::ExportWavFile: vgmplay::app::showExportWavDialog(window, *controller); break;
+        case DialogRequest::ExportMidiFile: vgmplay::app::showExportMidiDialog(window, *controller); break;
+        case DialogRequest::ExportWavFolder:
+        case DialogRequest::ExportMidiFolder:
+            vgmplay::app::showExportAudioFolderDialog(window, *controller);
+            break;
         }
     });
     controller->start();

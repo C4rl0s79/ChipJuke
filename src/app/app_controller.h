@@ -67,7 +67,17 @@ struct ControllerOptions {
 };
 
 // Prosby o okna systemowe (SDL) - obsluga w main/file_dialog; kontroler tylko prosi.
-enum class DialogRequest { AddFiles, AddFolder, SelectFoldersRoot, ImportM3u, ExportM3u };
+enum class DialogRequest {
+    AddFiles,
+    AddFolder,
+    SelectFoldersRoot,
+    ImportM3u,
+    ExportM3u,
+    ExportWavFile,
+    ExportMidiFile,
+    ExportWavFolder,
+    ExportMidiFolder,
+};
 
 class AppController final : public ui::PlayerActions {
 public:
@@ -100,6 +110,9 @@ public:
     // overwrite=true: uzytkownik potwierdzil zastapienie w systemowym oknie zapisu (atomowa zamiana); false: wbudowana
     // przegladarka, nigdy nie nadpisuje (kolejna wolna nazwa).
     void submitExportM3u(const std::filesystem::path& file, bool overwrite = false);
+    void submitExportAudioTarget(const std::filesystem::path& target);
+    [[nodiscard]] std::string pendingExportSuggestedName() const;
+    [[nodiscard]] std::string pendingExportSubdir() const;
     // Watek UI. Plik z wiersza polecen: dodany do aktywnej playlisty i odtwarzany; sesja nie jest wznawiana.
     void openStartupFile(const std::filesystem::path& file);
 
@@ -161,6 +174,11 @@ public:
     void addPaths(std::vector<std::filesystem::path> paths) override { submitPaths(std::move(paths)); }   // [E4]
     void playFolderTrack(const std::vector<ui::FolderTrackRef>& folderTracks, std::size_t index) override;
     void addSingleTrackToPlaylist(const std::filesystem::path& path, std::uint16_t subtrack, bool explicitSubtrack) override;
+    void addTrackAsNewPlaylist(const std::filesystem::path& path, std::uint16_t subtrack, bool explicitSubtrack) override;
+    void requestExportTrackWav(const std::filesystem::path& path, std::uint16_t subtrack, bool explicitSubtrack) override;
+    void requestExportTrackMidi(const std::filesystem::path& path, std::uint16_t subtrack, bool explicitSubtrack) override;
+    void requestExportFolderWav(const std::filesystem::path& folder) override;
+    void requestExportFolderMidi(const std::filesystem::path& folder) override;
     void requestMetaForPaths(std::vector<std::filesystem::path> paths) override;
     void addFolderAsNewPlaylist(const std::filesystem::path& folder) override;
     void loadFolderToActivePlaylist(const std::filesystem::path& folder) override;
@@ -356,6 +374,14 @@ private:
     std::vector<ui::FolderTrackRef> folderViewTracks_;
     std::int64_t folderViewCursor_ = -1;
     std::vector<ScanEntry> scans_;
+    struct PendingAudioExport {
+        ExportFormat format = ExportFormat::Wav;
+        bool isFolder = false;
+        std::filesystem::path sourcePath;
+        std::uint16_t subtrack = 0;
+        bool explicitSubtrack = false;
+    };
+    std::optional<PendingAudioExport> pendingAudioExport_;
     std::optional<ui::Notice> notice_;
     std::chrono::steady_clock::time_point noticeUntil_;
     std::uint64_t noticeSerial_ = 0;

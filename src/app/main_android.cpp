@@ -250,6 +250,33 @@ int main(int /*argc*/, char* /*argv*/[])
         if (req == DR::AddFolder) screen.openBrowser(BM::AddFolder, controller->view());
         else if (req == DR::ImportM3u) screen.openBrowser(BM::ImportM3u, controller->view());
         else if (req == DR::ExportM3u) screen.openBrowser(BM::ExportM3u, controller->view());
+        else if (req == DR::ExportWavFile || req == DR::ExportMidiFile ||
+                 req == DR::ExportWavFolder || req == DR::ExportMidiFolder) {
+            std::filesystem::path baseDir("/storage/emulated/0/Download/ChipJuke");
+            std::error_code ec;
+            std::filesystem::create_directories(baseDir, ec);
+            if (ec) {
+                if (const char* ext = SDL_GetAndroidExternalStoragePath()) {
+                    baseDir = std::filesystem::path(ext) / "Exports";
+                    std::filesystem::create_directories(baseDir, ec);
+                }
+            }
+            const char* fmtDir = (req == DR::ExportWavFile || req == DR::ExportWavFolder) ? "wav" : "midi";
+            std::string sub = controller->pendingExportSubdir();
+            for (char& ch : sub) {
+                if (ch == '/' || ch == '\\' || ch == ':' || ch == '*' || ch == '?' || ch == '"' ||
+                    ch == '<' || ch == '>' || ch == '|') {
+                    ch = '_';
+                }
+            }
+            const std::filesystem::path targetDir = baseDir / fmtDir / std::filesystem::path(reinterpret_cast<const char8_t*>(sub.c_str()));
+            std::filesystem::create_directories(targetDir, ec);
+            if (req == DR::ExportWavFile || req == DR::ExportMidiFile) {
+                controller->submitExportAudioTarget(targetDir / std::filesystem::path(reinterpret_cast<const char8_t*>(controller->pendingExportSuggestedName().c_str())));
+            } else {
+                controller->submitExportAudioTarget(targetDir);
+            }
+        }
         else if (req == DR::SelectFoldersRoot) screen.openBrowser(BM::SelectFoldersRoot, controller->view());
     });
 

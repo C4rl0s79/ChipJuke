@@ -15,5 +15,8 @@ void showOpenFolderDialog(SDL_Window* window, AppController& controller);   // f
 void showSelectFoldersRootDialog(SDL_Window* window, AppController& controller);   // wybor folderu glownego biblioteki
 void showImportM3uDialog(SDL_Window* window, AppController& controller);
 void showExportM3uDialog(SDL_Window* window, AppController& controller);
+void showExportWavDialog(SDL_Window* window, AppController& controller);
+void showExportMidiDialog(SDL_Window* window, AppController& controller);
+void showExportAudioFolderDialog(SDL_Window* window, AppController& controller);
 
 } // namespace vgmplay::app
