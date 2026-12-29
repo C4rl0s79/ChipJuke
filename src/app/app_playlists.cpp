@@ -1148,7 +1148,7 @@ void AppController::submitExportAudioTarget(const fs::path& target)
         job.explicitSubtrack = p.explicitSubtrack;
         job.outPath = target;
         job.wavOpts.sampleRate = 44100;
-        job.wavOpts.loopCount = settings_.playback.loopCount;
+        job.wavOpts.loopCount = settings_.playback.loopCount == 0 ? 2u : settings_.playback.loopCount;
         job.wavOpts.cores = settings_.playback.cores;
         if (!options_.romDir.empty()) job.wavOpts.romDirs.push_back(options_.romDir);
         io_->queueAudioExport(std::move(job));
